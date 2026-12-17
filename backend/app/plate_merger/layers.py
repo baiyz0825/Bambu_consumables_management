@@ -56,8 +56,11 @@ MODE_EMPTY = "empty"
 
 #: 层变更注释的关键字（不含前导分号，便于大小写宽容匹配）
 _LAYER_MARKER = "LAYER_CHANGE"
+#: Bambu 的切层标记及高度注释
+_BAMBU_LAYER_MARKER = "CHANGE_LAYER"
+_BAMBU_Z_PREFIX = "Z_HEIGHT:"
 #: 探测文件是否采用注释切层；大小写各查一次，两个 C 级扫描，代价可忽略
-_MARKER_TOKENS = (";LAYER_CHANGE", ";layer_change")
+_MARKER_TOKENS = (";LAYER_CHANGE", ";layer_change", ";CHANGE_LAYER", ";change_layer")
 #: 层 Z 注释前缀，如 ``;Z:0.20``
 _Z_PREFIX = "Z:"
 #: 「Z 增大」的判定容差（mm）：小于该变化视为同层，滤掉浮点噪声

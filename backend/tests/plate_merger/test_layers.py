@@ -78,6 +78,51 @@ def test_build_splits_by_layer_change() -> None:
     assert (first.moves, second.moves) == (2, 2)
 
 
+def test_build_splits_bambu_change_layer_and_z_height_markers() -> None:
+    gcode = (
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.2\n"
+        "G1 X10 Y10\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.4\n"
+        "G1 X20 Y20\n"
+    )
+
+    index = LayerIndex.build(gcode)
+
+    assert index.mode == MODE_LAYER_CHANGE
+    assert index.len == 2
+    assert [item.z_mm for item in index.layers] == pytest.approx([0.2, 0.4])
+    assert index.layer(1).x_min == 10.0  # type: ignore[union-attr]
+    assert index.layer(2).x_min == 20.0  # type: ignore[union-attr]
+
+
+def test_api_layer_payload_reuses_previous_bbox_for_empty_layers(tmp_path) -> None:
+    import zipfile
+
+    from app.api.routers.plate_merger import _build_layer_payload
+
+    package = tmp_path / "empty-middle-layer.3mf"
+    gcode = (
+        ";LAYER_CHANGE\n;Z:0.2\nG1 X10 Y10\n"
+        ";LAYER_CHANGE\n;Z:0.4\n"
+        ";LAYER_CHANGE\n;Z:0.6\nG1 X20 Y20\n"
+    )
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("Metadata/plate_1.gcode", gcode)
+
+    payload = _build_layer_payload(package)
+
+    assert payload["count"] == 3
+    assert payload["layers"] == [
+        [0.2, 10.0, 10.0, 10.0, 10.0],
+        [0.4, 10.0, 10.0, 10.0, 10.0],
+        [0.6, 20.0, 20.0, 20.0, 20.0],
+    ]
+    assert payload["bbox"] == [10.0, 20.0, 10.0, 20.0]
+    assert payload["out_of_bounds"] == 0
+
+
 def test_layer_change_discards_moves_before_first_layer() -> None:
     """首个切层注释之前的 start code / 擦嘴不应污染 bbox。"""
     gcode = "G28\nG1 X-40 Y0\nG1 X300 Y300\n;LAYER_CHANGE\n;Z:0.2\nG1 X10 Y10\n"
