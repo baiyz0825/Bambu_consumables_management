@@ -9,17 +9,23 @@
 
 ### 新增：生产模块（合盘全链路）
 
-- 合盘算法库 `backend/app/plate_merger/`（20 个模块，纯标准库，168 项测试）：3MF 读写、换盘码三档预设渲染、全局槽位重映射、拼接注入、元数据重写、输出校验、层索引、版本指纹、自动排产
-- REST 13 端点：上传 / 统计 / 合盘 / 产物管理 / 下载 / 预设渲染 / 测试文件 / 排产 / 下发；产物落库 `merged_artifacts`（耗材清单、MD5、下发状态），下发后自动关联打印任务
-- 前端三页：`/production/merge` 合盘向导、`/production/gcodes` 产物库、`/settings/swap-codes` 换盘码管理
+- 合盘算法库 `backend/app/plate_merger/`（20 个模块，纯标准库）：3MF 读写、换盘码三档预设渲染、全局槽位重映射、拼接注入、元数据重写、输出校验、层索引、版本指纹、自动排产
+- 合盘 REST：上传 / 统计 / 合盘 / 产物管理 / 下载 / 预设渲染 / 测试文件 / 排产 / 下发；产物落库 `merged_artifacts`（耗材清单、MD5、下发状态），下发后自动关联打印任务
+- 生产前端页面：`/production/merge` 合盘向导、`/production/gcodes` 产物库、`/production/parts` 校准件与诊断、`/settings/swap-codes` 换盘码管理
+- 统一 3MF 解析器 `backend/app/threemf/` 与层索引 v2：解析对象树、切片头、逐层动作与换盘点，层索引带盘号/换盘/耗时估算/精确耗材用量，并支持普通已切片 3MF 登记与打印件几何接口
+- 当前任务与层索引绑定、任务切换重绑、打印前风险检查（贴床/薄壁/高窄比/耗材匹配）及前端风险卡
+- Bambu Studio 集成：CLI 切片入口与超时保护、项目/预设同步；真实本机 CLI 调用保留 🧪
+- Sculta 资产管线：`.pipe` 导出 GLB/STL、8 个校准/实用件、`/production/parts` 下载与参数手册；构建期几何诊断覆盖 13 个脚本、33 个零件（水密/壁厚/截面/装配接触）
 
 ### 新增：数字孪生与设备详情页
 
 - `/printers/[id]`：SSE 实时面板（温度/层数/风扇/灯/速度/HMS）、设备控制 Tab
-- 3D 孪生：A1 官方 CAD（STEP→GLB，25 部件）+ 参数化 AMS Lite；喷头/龙门随层升降、打印件随层生长（gcode 层索引驱动）、温度变色、HMS 按模块号红闪；摄影棚渐变背景 + IBL 布光
+- collector 全量/增量 MQTT 状态合并、sequence 去重与保守语义阶段映射；SSE 增加 `read_at/age_s/stale`、共享事件 watcher 与按需轮询
+- 3D 孪生：A1 官方 CAD（STEP→GLB，25 部件）+ 参数化 AMS Lite；真实打印件几何逐层生长、换盘/层动作时间轴、喷头/龙门估算运动、温度变色、HMS 按模块号红闪、3D 锚点拾取与信息卡；摄影棚渐变背景 + IBL 布光
 - 多机型适配：`printer.model` 支持 A1 / A1 mini / P1P / P1S / X1 / X1C / X1E，按机型切换模型几何、床中心、待机位与 AMS 外观；新增 A1 mini 悬臂、P1S/X1C 封闭机箱 Sculta 示意 GLB，未知机型安全回退 A1
 - 几何诊断（T5-4）：构建期用 Sculta 对 13 个内置 `.pipe` 资产执行 inspect / lint / features / clearance / section，生成可复现报告；`/production/parts` 展示可打印件壁厚、截面、装配接触与能力边界
 - 设备控制 13 端点（`app/api/routers/controls.py`）：暂停/恢复/停止、速度、灯光、G-code 直发（白名单 + 温度上限）、轴移动/回零/挤出（打印中 409 拒绝）、AMS、校准
+- 控制安全升级：不可逆/破坏性操作两阶段确认码与预检；摄像头单帧/MJPEG 代理；FTPS 机内文件列出/下载与两阶段删除（摄像头/FTPS 真机联调保留 🧪）
 
 ### 新增：HMS 故障诊断与采集字段扩充
 
