@@ -9,7 +9,7 @@
 | `a1-mini-sculta.glb` | A1 mini | 单立柱悬臂、180³ 示意级资产 |
 | `p1s-sculta.glb` | P1P / P1S | 封闭机箱、256³ 示意级资产 |
 | `x1c-sculta.glb` | X1 / X1C / X1E | 深色封闭机箱、256³ 示意级资产 |
-| `ams-lite-sculta.glb` | AMS Lite | 备用独立资产（当前 twin 仍用参数化 AMS 叠加） |
+| `ams-lite-sculta.glb` | AMS Lite | A1 / A1 mini 优先挂载；缺失或加载失败回退参数化 AMS |
 
 ## 模型契约（source of truth）
 
@@ -29,14 +29,14 @@ frontend/components/printer/twin/model-manifest.js
 ## 当前内置模型
 
 仓库中的 `a1.glb` 来自 **Bambu A1 官方结构 CAD（STEP，25 个装配件）**，
-用 `cascadio` 转换为 GLB。注意官方 CAD **不含 AMS Lite**——AMS 由
-`components/printer/twin/ams-lite-model.js` 参数化几何叠加渲染（料盘颜色 /
-换料 / HMS 联动与真实模型一致）。
+用 `cascadio` 转换为 GLB。官方 CAD **不含 AMS Lite**：A1 / A1 mini 会优先
+叠加 `ams-lite-sculta.glb`（按 `coil_0..coil_3` 驱动颜色、余量、换料与 HMS 07），
+该文件缺失或加载失败时回退 `ams-lite-model.js` 参数化几何；P1 / X1 保持
+标准 AMS 参数化外观 `ams-unit-model.js`。
 
-若后续拿到比例正确的 AMS Lite 模型，用
-`backend/scripts/merge_ams_model.py` 合并进 `a1.glb`
-（自动处理米/毫米单位换算、节点变换保留），再把 model-manifest.js 里
-a1 条目的 `needsAmsOverlay` 置为 `false`（或直接移除叠加渲染）即可切换。
+若后续拿到比例正确的 AMS Lite 官方 CAD，可用
+`backend/scripts/merge_ams_model.py` 合并进整机（自动处理米/毫米单位换算、
+节点变换保留），再按 `model-manifest.js` 的 AMS 配件策略切换加载来源。
 
 ## 推荐来源
 
@@ -64,6 +64,9 @@ a1 条目的 `needsAmsOverlay` 置为 `false`（或直接移除叠加渲染）�
 | `screen` | `screen` / `display` / `touch` / `屏幕` | 右前角屏幕 | 静态（暂无联动） |
 
 其余部件视为机身，保持不动。
+
+AMS Lite Sculta GLB 额外使用精确节点名 `coil_0..coil_3` 映射四个槽位；
+余量通过料卷绕包围盒中心的径向缩放表示（100%→1，0%→0.5），不依赖通用正则。
 
 **即使完全不命名也能用**：模型会整体静态显示，只是不联动。所以先放进去看效果，再决定要不要在 Blender 里改名。
 

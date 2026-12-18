@@ -29,11 +29,12 @@ import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-
 
 import { A1Model } from "./a1-model";
 import { A1GlbModel } from "./a1-glb-model";
+import { AmsLiteGlbModel } from "./ams-lite-glb-model";
 import { AmsLiteModel } from "./ams-lite-model";
 import { AmsUnitModel } from "./ams-unit-model";
 import { FallbackPrinterModel } from "./fallback-printer-model";
 import { ModelBoundary } from "./model-boundary";
-import { A1_GEOMETRY, resolveModelEntry } from "./model-manifest";
+import { A1_GEOMETRY, resolveAccessoryPlan, resolveModelEntry } from "./model-manifest";
 import { PrintedObject } from "./printed-object";
 import { anchorFromObject, cardForAnchor, clampCardPosition, CARD_SIZE } from "./picking";
 import { TwinInfoCard } from "./info-card";
@@ -48,12 +49,14 @@ const MODEL_IMPLEMENTATIONS = {
   a1: {
     GlbModel: A1GlbModel,
     ProceduralModel: A1Model,
-    AccessoryModel: AmsLiteModel
+    AccessoryModel: AmsLiteModel,
+    AccessoryGlbModel: AmsLiteGlbModel
   },
   a1mini: {
     GlbModel: A1GlbModel,
     ProceduralModel: FallbackPrinterModel,
-    AccessoryModel: AmsLiteModel
+    AccessoryModel: AmsLiteModel,
+    AccessoryGlbModel: AmsLiteGlbModel
   },
   p1: {
     GlbModel: A1GlbModel,
@@ -71,7 +74,8 @@ const MODEL_IMPLEMENTATIONS = {
 const DEFAULT_MODEL_IMPLEMENTATION = {
   GlbModel: A1GlbModel,
   ProceduralModel: FallbackPrinterModel,
-  AccessoryModel: AmsLiteModel
+  AccessoryModel: AmsLiteModel,
+  AccessoryGlbModel: AmsLiteGlbModel
 };
 
 /**
@@ -199,6 +203,26 @@ export function TwinView({
     };
   }, [entry.glbPath]);
 
+  // AMS Lite 配件独立探测：缺失时直接使用参数化回退，HEAD 成功后加载 GLB；
+  // 文件存在但内容损坏时由下方 ModelBoundary 再兜底。
+  const amsGlbPath = entry.ams?.glbPath ?? null;
+  const [amsGlbAvailable, setAmsGlbAvailable] = useState(false);
+  useEffect(() => {
+    setAmsGlbAvailable(false);
+    if (!amsGlbPath) return undefined;
+    let cancelled = false;
+    fetch(amsGlbPath, { method: "HEAD" })
+      .then((res) => {
+        if (!cancelled) setAmsGlbAvailable(Boolean(res.ok));
+      })
+      .catch(() => {
+        if (!cancelled) setAmsGlbAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [amsGlbPath]);
+
   // —— WebGL 可用性（T3-5 健壮性，比 GLB 加载更早的一层）——
   // Canvas 创建失败的报错发生在 R3F 初始化内部，ModelBoundary 拦不住首帧，
   // 所以在渲染 Canvas 之前先探测；不支持则整卡降级为静态示意。
@@ -238,7 +262,8 @@ export function TwinView({
   const renderActive = inViewport && pageVisible;
 
   const usingGlb = mode === "glb";
-  const { GlbModel, ProceduralModel, AccessoryModel } = impl;
+  const { GlbModel, ProceduralModel, AccessoryModel, AccessoryGlbModel } = impl;
+  const accessoryPlan = resolveAccessoryPlan(entry, { glbAvailable: amsGlbAvailable });
 
   // —— 拾取事件处理（T3-6a）：解析锚点 → 打开信息卡 ——
   const handlePointerDown = (e) => {
@@ -399,7 +424,40 @@ export function TwinView({
               hideAms
             />
           )}
-          {AccessoryModel ? (
+          {accessoryPlan.kind === "glb" && AccessoryGlbModel ? (
+            <ModelBoundary
+              key={`ams-glb:${entry.id}:${accessoryPlan.glbPath}`}
+              fallback={
+                AccessoryModel ? (
+                  <AccessoryModel
+                    state={state}
+                    selectedAnchor={pick?.anchor ?? null}
+                    modelEntry={entry}
+                  />
+                ) : null
+              }
+              onError={() => setAmsGlbAvailable(false)}
+            >
+              <Suspense
+                fallback={
+                  AccessoryModel ? (
+                    <AccessoryModel
+                      state={state}
+                      selectedAnchor={pick?.anchor ?? null}
+                      modelEntry={entry}
+                    />
+                  ) : null
+                }
+              >
+                <AccessoryGlbModel
+                  state={state}
+                  selectedAnchor={pick?.anchor ?? null}
+                  modelEntry={entry}
+                  glbPath={accessoryPlan.glbPath}
+                />
+              </Suspense>
+            </ModelBoundary>
+          ) : AccessoryModel ? (
             <AccessoryModel
               state={state}
               selectedAnchor={pick?.anchor ?? null}

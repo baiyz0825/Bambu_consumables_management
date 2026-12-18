@@ -36,7 +36,8 @@ components/printer/twin/    数字孪生
 ├── twin-view.js            容器：GLB 优先，参数化兜底；IBL 布光
 ├── a1-glb-model.js         真实 CAD 模型驱动（位移 / 温度 / 打印件生长）
 ├── a1-model.js             参数化兜底模型（含完整联动参考实现）
-└── ams-lite-model.js       AMS Lite（GLB 模式下叠加，料盘颜色 / 换料 / HMS 联动）
+├── ams-lite-glb-model.js   AMS Lite Sculta GLB（coil_0..3 颜色 / 余量 / 换料 / HMS）
+└── ams-lite-model.js       AMS Lite 参数化回退（GLB 缺失或加载失败）
 ```
 
 模型文件放置与部件命名规则见 [public/models/README.md](public/models/README.md)。

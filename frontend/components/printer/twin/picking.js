@@ -15,7 +15,7 @@
  */
 
 import { ANCHOR_CONTRACT, ANCHOR_KEYS, classifyAnchorName } from "./model-manifest";
-import { formatTempPair } from "../../../lib/printer-control-api";
+import { formatTempPair, normalizeRemainPct } from "../../../lib/printer-control-api";
 
 /**
  * 从 raycast 命中的 Object3D 沿父链解析锚点。
@@ -124,6 +124,8 @@ export function cardForAnchor(anchor, tw, extras = {}) {
       const bits = [];
       if (tray && tray.type) bits.push(String(tray.type));
       bits.push(hex);
+      const remainPct = normalizeRemainPct(tray?.remain);
+      if (remainPct !== null) bits.push(`${Math.round(remainPct)}%`);
       if (extras.trayNow === i) bits.push("使用中");
       else if (extras.trayTar === i) bits.push("换料目标");
       return { label: `槽位 ${i}`, value: bits.join(" · "), color: hex, highlight: extras.coilIndex === i };

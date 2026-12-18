@@ -108,7 +108,11 @@ Sculta JS/WASM API：
   `x1c-sculta.glb`；各条目带独立构建体积、床中心、待机位与 AMS 外观配置；
 - GLB 缺失或加载失败时由 `FallbackPrinterModel` 按同一份几何配置降级；
 - 变体 GLB 为公开规格的**示意级**结构，不是官方精细 CAD，未做实机外观验收；
-- `ams-lite-sculta.glb` 仍作为备用资产入库，twin 当前使用参数化 AMS 叠加层。
+- A1 / A1 mini 优先挂载 `ams-lite-sculta.glb`（`modelEntry.ams.glbPath`），
+  按 `coil_0..coil_3` 驱动颜色、余量径向缩放、换料目标槽与 HMS 07 故障高亮；
+  HEAD 探测失败、glTF 加载异常或文件缺失时回退参数化 `AmsLiteModel`。
+  该 GLB 已按 A1 的 0.82 基准预缩放，`glbScale=1`；A1 mini 换算为
+  `0.7 / 0.82`，避免重复叠加根缩放。
 
 ## 建模脚本语法要点（踩坑记录）
 

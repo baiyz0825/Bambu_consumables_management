@@ -160,6 +160,22 @@ describe("cardForAnchor", () => {
     expect(idle.rows[4].value).toBe("空闲");
   });
 
+  it("ams：信息卡展示归一化余量百分比（T7-6）", () => {
+    const card = cardForAnchor("ams", BASE_TW, {
+      ...BASE_EXTRAS,
+      trays: [
+        { type: "PLA", remain: 75 },
+        { type: "PETG", remain: 0.6 },
+        { remain: -1 },
+        null
+      ]
+    });
+    expect(card.rows[0].value).toContain("75%");
+    expect(card.rows[1].value).toContain("60%");
+    expect(card.rows[2].value).not.toContain("%");
+    expect(card.rows[3].value).not.toContain("%");
+  });
+
   it("ams：点击的槽位行高亮（coilIndex）", () => {
     const card = cardForAnchor("ams", BASE_TW, { ...BASE_EXTRAS, coilIndex: 0 });
     expect(card.rows[0].highlight).toBe(true);

@@ -31,7 +31,8 @@ import {
   num,
   progressRatio,
   resolveHms,
-  trayColors
+  trayColors,
+  trayRemains
 } from "./state-mapping";
 
 /**
@@ -54,6 +55,7 @@ export function useTwinState(state) {
       fanRatio: fanRatio(state),
       lightOn: chamberLightOn(state),
       trayColors: trayColors(state),
+      trayRemains: trayRemains(state),
       // 打印件方块缺色时的兜底（与 AMS 槽位默认灰一致）
       partColor: normalizeTrayColor(
         (Array.isArray(state?.ams_trays) ? state.ams_trays[activeTrayIndex(state)] : null)?.color,

@@ -21,6 +21,7 @@
 import * as THREE from "three";
 
 import { A1_GEOMETRY } from "./model-manifest";
+import { AMS_LOW_REMAIN_PCT, normalizeRemainPct } from "../../../lib/printer-control-api";
 
 const COLD = new THREE.Color("#5d6470");
 const WARM = new THREE.Color("#ff8a3d");
@@ -117,6 +118,12 @@ export function chamberLightOn(state) {
 export function trayColors(state) {
   const trays = Array.isArray(state?.ams_trays) ? state.ams_trays.slice(0, 4) : [];
   return [0, 1, 2, 3].map((i) => normalizeTrayColor(trays[i]?.color));
+}
+
+/** 4 个 AMS 槽位余量（百分比 0..100；缺省或不可判定为 null）。 */
+export function trayRemains(state) {
+  const trays = Array.isArray(state?.ams_trays) ? state.ams_trays.slice(0, 4) : [];
+  return [0, 1, 2, 3].map((i) => normalizeRemainPct(trays[i]?.remain));
 }
 
 /** 层进度解析：layer/total 优先，缺失时退回 progress 百分比。 */
@@ -282,23 +289,50 @@ export function printPose(tw, layerIndex, timeS, options = {}) {
   };
 }
 
+/** 余量 → 料卷径向缩放：100% 为 1，0% 为 0.5，未知保持原尺寸。 */
+export function coilRemainScale(remainPct) {
+  if (remainPct === null || remainPct === undefined) return 1;
+  const n = Number(remainPct);
+  if (!Number.isFinite(n)) return 1;
+  const clamped = Math.max(0, Math.min(100, n));
+  return 0.5 + 0.5 * (clamped / 100);
+}
+
 /**
- * AMS 料卷自发光状态：换料目标槽（tray_tar）脉冲高亮；
- * HMS 模块 07（AMS）或未知模块故障时四个料盘红色脉冲。
- * 返回 `[{ emissive: THREE.Color, intensity: number }]`（按槽位 0..3）。
+ * AMS 料卷驱动状态：
+ * - 颜色与余量缩放（低料提升静态亮度）；
+ * - 换料目标槽（tray_tar）脉冲高亮；
+ * - HMS 模块 07（AMS）或未知模块故障时四个料盘红色脉冲。
+ * 返回 `[{ emissive, intensity, remainPct, scale, low }]`（按槽位 0..3）。
  */
 export function coilStates(tw, timeS) {
+  const hms = tw?.hms ?? { count: 0, hasKnown: false, modules: new Set() };
   const amsFault =
-    tw.hms.count > 0 && (!tw.hms.hasKnown || tw.hms.modules.has(HMS_MODULES.ams));
-  const pulse = hmsPulse(tw.hms.count, timeS);
-  return tw.trayColors.map((hex, index) => {
+    hms.count > 0 && (!hms.hasKnown || hms.modules?.has?.(HMS_MODULES.ams));
+  const pulse = hmsPulse(hms.count, timeS);
+  const colors = Array.isArray(tw?.trayColors) ? tw.trayColors : [];
+  const remains = Array.isArray(tw?.trayRemains) ? tw.trayRemains : [];
+  return [0, 1, 2, 3].map((index) => {
+    const hex = colors[index] ?? "#8e8e93";
+    const remainPct = remains[index] ?? null;
+    const scale = coilRemainScale(remainPct);
+    const low = remainPct !== null && remainPct < AMS_LOW_REMAIN_PCT;
     if (amsFault) {
-      return { emissive: new THREE.Color(pulse, 0, 0), intensity: 1 };
+      return {
+        emissive: new THREE.Color(pulse, 0, 0),
+        intensity: 1,
+        remainPct,
+        scale,
+        low
+      };
     }
     const active = tw.targetTray !== null && tw.targetTray === index;
     return {
       emissive: new THREE.Color(hex),
-      intensity: active ? 0.5 + Math.sin(timeS * 6) * 0.3 : 0.12
+      intensity: active ? 0.5 + Math.sin(timeS * 6) * 0.3 : low ? 0.28 : 0.12,
+      remainPct,
+      scale,
+      low
     };
   });
 }

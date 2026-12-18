@@ -85,6 +85,37 @@ export function collectAnchorParts(root) {
   return buckets;
 }
 
+/** AMS Lite GLB 的四个料卷位节点名（与 tools/sculta/scripts/ams-lite-sculta.pipe 对齐）。 */
+export const AMS_LITE_COIL_COUNT = 4;
+export const AMS_LITE_COIL_NAMES = Object.freeze(
+  Array.from({ length: AMS_LITE_COIL_COUNT }, (_, index) => `coil_${index}`)
+);
+
+/** 精确解析 `coil_0..coil_3`，不依赖通用锚点正则。 */
+export function parseAmsLiteCoilIndex(name) {
+  const match = /^coil_([0-3])$/.exec(String(name ?? "").trim());
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * 从 AMS Lite 场景树中按节点名收集四个料卷位。
+ *
+ * 返回按槽位 0..3 排列的数组；缺失槽位为 null。遍历深度限制在 3 层内，
+ * 足以覆盖 `ams → coil_i → mesh`，同时与根锚点整棵子树归类保持一致。
+ */
+export function collectAmsLiteCoilGroups(root) {
+  const out = Array(AMS_LITE_COIL_COUNT).fill(null);
+  const visit = (node, depth) => {
+    if (!node || depth > 3) return;
+    const index = parseAmsLiteCoilIndex(node.name);
+    if (index !== null && !out[index]) out[index] = node;
+    const children = Array.isArray(node.children) ? node.children : [];
+    children.forEach((child) => visit(child, depth + 1));
+  };
+  visit(root, 0);
+  return out;
+}
+
 /**
  * A1 几何/驱动常量（单位 mm，坐标系与参数化模型一致：
  * three.x = 打印 X，three.y = 打印 Z 高度，three.z = -打印 Y）。
@@ -174,7 +205,14 @@ const A1_ENTRY = {
   glbPath: "/models/a1.glb",
   geometry: A1_GEOMETRY,
   layout: "gantry",
-  ams: { kind: "lite", position: [420, 0, -70], scale: 0.82 }
+  ams: {
+    kind: "lite",
+    position: [420, 0, -70],
+    scale: 0.82,
+    glbPath: "/models/ams-lite-sculta.glb",
+    // Sculta 产物已按参数化 AMS × 0.82 的尺寸制作，挂载时不再重复缩放。
+    glbScale: 1
+  }
 };
 
 const A1_MINI_ENTRY = {
@@ -184,7 +222,14 @@ const A1_MINI_ENTRY = {
   glbPath: "/models/a1-mini-sculta.glb",
   geometry: A1_MINI_GEOMETRY,
   layout: "cantilever",
-  ams: { kind: "lite", position: [318, 0, -58], scale: 0.7 }
+  ams: {
+    kind: "lite",
+    position: [318, 0, -58],
+    scale: 0.7,
+    glbPath: "/models/ams-lite-sculta.glb",
+    // 以 A1 的 0.82 基准换算到 A1 mini 的 0.70 比例。
+    glbScale: 0.7 / 0.82
+  }
 };
 
 const P1_ENTRY = {
@@ -247,4 +292,29 @@ export function resolveModelEntry(printerModel) {
   if (partial) return partial;
 
   return MODEL_REGISTRY[DEFAULT_MODEL_ID];
+}
+
+/**
+ * 按机型条目与资源探测结果选择 AMS 配件实现。
+ *
+ * - A1 / A1 mini（`kind: "lite"`）：资源可用时优先 GLB，否则回退参数化模型；
+ * - P1 / X1（`kind: "standard"`）：保持参数化标准 AMS；
+ * - 无 AMS 配置：不渲染配件。
+ */
+export function resolveAccessoryPlan(entry, { glbAvailable = false } = {}) {
+  const ams = entry?.ams;
+  if (!ams) return { kind: "none", glbPath: null };
+
+  if (ams.kind === "lite") {
+    if (ams.glbPath && glbAvailable) {
+      return { kind: "glb", glbPath: ams.glbPath };
+    }
+    return { kind: "lite", glbPath: null };
+  }
+
+  if (ams.kind === "standard") {
+    return { kind: "standard", glbPath: null };
+  }
+
+  return { kind: "none", glbPath: null };
 }
