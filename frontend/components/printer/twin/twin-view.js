@@ -6,9 +6,12 @@
  * 必须在父组件用 `next/dynamic({ ssr: false })` 引入：
  * Three.js 依赖 WebGL 与 window，服务端渲染会直接报错。
  *
- * 模型选择：
- * - 若 `public/models/a1.glb` 存在 → 用真实建模（外观准确）
- * - 否则回退到参数化模型（结构正确、可驱动，但外观朴素）
+ * 模型选择（经 `model-manifest.js` 的机型注册表）：
+ * - `printerModel`（printer.model）→ 模型条目；未知机型回退默认 a1；
+ * - 若条目的 GLB 存在 → 用真实建模（外观准确）
+ * - 否则回退到该条目的参数化模型（结构正确、可驱动，但外观朴素）
+ *
+ * 本文件只做「注册表数据 → 组件实现」的绑定，契约本身在 model-manifest.js。
  */
 
 import { Suspense, useEffect, useState } from "react";
@@ -19,13 +22,27 @@ import { A1Model } from "./a1-model";
 import { A1GlbModel } from "./a1-glb-model";
 import { AmsLiteModel } from "./ams-lite-model";
 import { ModelBoundary } from "./model-boundary";
+import { resolveModelEntry } from "./model-manifest";
 
-export function TwinView({ state, layerIndex = null }) {
+/** 机型 id → 组件实现（GLB 版 / 参数化回退 / 需叠加的配件模型）。 */
+const MODEL_IMPLEMENTATIONS = {
+  a1: {
+    GlbModel: A1GlbModel,
+    ProceduralModel: A1Model,
+    // GLB 只有打印本体：AMS Lite 用参数化几何补齐
+    AccessoryModel: AmsLiteModel
+  }
+};
+
+export function TwinView({ state, layerIndex = null, printerModel = null }) {
+  const entry = resolveModelEntry(printerModel);
+  const impl = MODEL_IMPLEMENTATIONS[entry.id] ?? MODEL_IMPLEMENTATIONS.a1;
+
   const [mode, setMode] = useState("checking");
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/models/a1.glb", { method: "HEAD" })
+    fetch(entry.glbPath, { method: "HEAD" })
       .then((res) => {
         if (!cancelled) setMode(res.ok ? "glb" : "procedural");
       })
@@ -35,9 +52,10 @@ export function TwinView({ state, layerIndex = null }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [entry.glbPath]);
 
   const usingGlb = mode === "glb";
+  const { GlbModel, ProceduralModel, AccessoryModel } = impl;
 
   return (
     <div
@@ -79,17 +97,16 @@ export function TwinView({ state, layerIndex = null }) {
 
         {usingGlb ? (
           <ModelBoundary
-            fallback={<A1Model state={state} layerIndex={layerIndex} />}
+            fallback={<ProceduralModel state={state} layerIndex={layerIndex} />}
             onError={() => setMode("procedural")}
           >
             <Suspense fallback={null}>
-              <A1GlbModel state={state} layerIndex={layerIndex} />
-              {/* GLB 只有打印本体：AMS Lite 用参数化几何补齐 */}
-              <AmsLiteModel state={state} />
+              <GlbModel state={state} layerIndex={layerIndex} />
+              {AccessoryModel ? <AccessoryModel state={state} /> : null}
             </Suspense>
           </ModelBoundary>
         ) : (
-          <A1Model state={state} layerIndex={layerIndex} />
+          <ProceduralModel state={state} layerIndex={layerIndex} />
         )}
 
         <ContactShadows

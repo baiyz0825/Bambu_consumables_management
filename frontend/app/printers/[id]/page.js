@@ -457,6 +457,7 @@ export default function Page() {
               eventMeta={eventMeta}
               layerIndex={layerIndex}
               layerSource={layerSource}
+              printerModel={printer?.model ?? null}
             />
           </div>
         ) : (

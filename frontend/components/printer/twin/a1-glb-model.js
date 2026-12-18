@@ -6,15 +6,17 @@
  * 模型来源：Bambu A1 官方结构 CAD（STEP）→ cascadio 转 GLB，
  * 保留 25 个装配部件（Toolhead / X axis / heatbed / frame …）。
  *
- * 与参数化模型（a1-model.js）的分工：
- * - 本组件：外观来自真实建模，负责"像不像"
- * - 参数化模型：兜底 + 提供完整的数据联动参考实现
+ * 分工：
+ * - 本组件：外观来自真实建模，负责"像不像"；
+ * - 数据联动：温度色 / 层位姿 / AMS / HMS 全部走公共映射
+ *   （`state-mapping.js` + `use-twin-state.js`），本组件只实现
+ *   「把语义值应用到 GLB 部件」的薄层——锚点归类规则在
+ *   `model-manifest.js`（与参数化模型共享同一契约）。
  *
- * 联动策略：
- * - **位移**：按名称识别到的部件做增量位移（有零点，避免中途打开页面瞬移）
- * - **温度**：直接改喷头/热床部件的 emissive，不依赖材质结构
+ * GLB 特有处理：
+ * - **位移**：按锚点识别到的部件做增量位移（有零点，避免中途打开页面瞬移）
  * - **打印件**：GLB 里没有"正在打印的物体"，额外渲染一个随层生长的方块
- * - **故障**：所有部件红色脉冲
+ * - **故障**：所有已识别部件红色脉冲
  */
 
 import { useMemo, useRef } from "react";
@@ -22,63 +24,15 @@ import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
-const TARGET_HEIGHT_MM = 430;
-const BED_CENTER = 128;
-const PRINT_VOLUME = 256;
+import { A1_GEOMETRY, collectAnchorParts } from "./model-manifest";
+import { damp, heatColor, hmsPulse, printPose } from "./state-mapping";
+import { useTwinState } from "./use-twin-state";
 
-const PART_RULES = [
-  { key: "toolhead", match: /toolhead|tool_head|extruder|hotend|hot_end|nozzle|print_?head|工具头|喷头/i },
-  { key: "gantry", match: /gantry|x[\s_-]?axis|xaxis|beam|rail|carriage|龙门|横梁/i },
-  { key: "bed", match: /heatbed|heat_?bed|build_?plate|bed_?plate|^bed\b|热床|床板/i },
-  { key: "ams", match: /ams|spool|filament|料盘/i },
-  { key: "screen", match: /screen|display|touch|屏幕/i }
-];
-
-function classifyName(name) {
-  for (const rule of PART_RULES) {
-    if (rule.match.test(name)) return rule.key;
-  }
-  return null;
-}
-
-/** 收集部件：浅层匹配，命中即整棵子树归该部件 */
-function collectParts(root) {
-  const buckets = { gantry: [], toolhead: [], bed: [], ams: [], screen: [] };
-
-  const visit = (node, depth) => {
-    if (!node || depth > 2) return;
-    const key = classifyName(node.name || "");
-    if (key) {
-      buckets[key].push(node);
-      return;
-    }
-    node.children.forEach((child) => visit(child, depth + 1));
-  };
-
-  root.children.forEach((child) => visit(child, 0));
-  return buckets;
-}
-
-function num(v) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
-function damp(current, target, lambda, dt) {
-  return THREE.MathUtils.damp(current, target, lambda, dt);
-}
-
-function heatColor(celsius) {
-  const c = Math.max(0, Math.min(280, Number(celsius) || 0));
-  const t = c / 280;
-  const cold = new THREE.Color("#5d6470");
-  const warm = new THREE.Color("#ff8a3d");
-  const hot = new THREE.Color("#ff3b30");
-  return t < 0.5 ? cold.lerp(warm, t / 0.5) : warm.lerp(hot, (t - 0.5) / 0.5);
-}
+const TARGET_HEIGHT_MM = A1_GEOMETRY.printerHeightMM;
 
 export function A1GlbModel({ state, layerIndex = null }) {
   const { scene } = useGLTF("/models/a1.glb");
+  const tw = useTwinState(state);
 
   // 归一化 + 材质克隆（避免改一个部件的颜色影响全部）
   const root = useMemo(() => {
@@ -119,7 +73,8 @@ export function A1GlbModel({ state, layerIndex = null }) {
     return clone;
   }, [scene]);
 
-  const parts = useMemo(() => collectParts(root), [root]);
+  // 锚点归类（契约见 model-manifest.js）
+  const parts = useMemo(() => collectAnchorParts(root), [root]);
 
   // 记录初始位移
   const initial = useMemo(() => {
@@ -173,50 +128,22 @@ export function A1GlbModel({ state, layerIndex = null }) {
   const partRef = useRef(null);
   const partHRef = useRef(0);
   const zeroY = useRef(null);
-  const zeroBedZ = useRef(null);
-
-  const trayNow = num(state?.tray_now);
-  const activeTray = trayNow !== null && trayNow >= 0 && trayNow < 4 ? trayNow : 0;
-  const trays = Array.isArray(state?.ams_trays) ? state.ams_trays.slice(0, 4) : [];
-  const partColor = (() => {
-    const raw = trays[activeTray]?.color;
-    if (typeof raw !== "string") return "#c9ccd1";
-    const s = raw.trim().replace(/^#/, "");
-    return s.length >= 6 ? `#${s.slice(0, 6)}` : "#c9ccd1";
-  })();
+  const zeroBedY = useRef(null);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const running = state?.gcode_state === "RUNNING";
-    const layer = num(state?.layer_num);
-    const total = num(state?.total_layer_num);
-    const progress = num(state?.progress);
-    const ratio = layer !== null && total ? layer / total : (progress ?? 0) / 100;
-    const clamped = Math.max(0, Math.min(1, ratio));
-    const t = performance.now();
+    const t = performance.now() / 1000;
 
-    let targetY;
-    let targetX;
-    let targetBedZ;
+    // —— 层进度 → 位姿（公共映射）——
+    const pose = printPose(tw, layerIndex, t);
 
-    const rows = layerIndex?.layers ?? null;
-    if (rows && rows.length > 0 && layer !== null) {
-      const row = rows[Math.max(1, Math.min(rows.length, Math.round(layer))) - 1];
-      targetY = row[0];
-      targetX = (row[1] + row[2]) / 2 - BED_CENTER;
-      targetBedZ = -((row[3] + row[4]) / 2 - BED_CENTER);
-    } else {
-      targetY = 10 + clamped * (PRINT_VOLUME - 30);
-      targetX = running ? Math.sin(t / 900) * 70 : 0;
-      targetBedZ = running ? Math.sin(t / 1400) * 46 : 0;
-    }
+    // GLB 部件有建模零位：以首帧目标为零点做增量位移，避免瞬移
+    if (zeroY.current === null) zeroY.current = pose.layerZ;
+    if (zeroBedY.current === null) zeroBedY.current = pose.bedY;
 
-    if (zeroY.current === null) zeroY.current = targetY;
-    if (zeroBedZ.current === null) zeroBedZ.current = targetBedZ;
-
-    const dy = targetY - zeroY.current;
-    const dx = targetX;
-    const dBedZ = targetBedZ - zeroBedZ.current;
+    const dy = pose.layerZ - zeroY.current;
+    const dx = pose.toolX;
+    const dBedY = pose.bedY - zeroBedY.current;
 
     [...parts.gantry, ...parts.toolhead].forEach((obj) => {
       const base = initial.get(obj);
@@ -233,30 +160,31 @@ export function A1GlbModel({ state, layerIndex = null }) {
     parts.bed.forEach((obj) => {
       const base = initial.get(obj);
       if (!base) return;
-      obj.position.z = damp(obj.position.z, base.z + dBedZ, 5, dt);
+      obj.position.z = damp(obj.position.z, base.z + dBedY, 5, dt);
     });
 
     // 打印件：随层生长，并跟随床移动
     if (partRef.current) {
-      const h = damp(partHRef.current, targetY, 5, dt);
+      const h = damp(partHRef.current, pose.partH, 5, dt);
       partHRef.current = h;
-      const scaleY = Math.max(0.001, h / 200);
+      const G = A1_GEOMETRY;
+      const scaleY = Math.max(0.001, h / G.partBlockHeight);
       partRef.current.scale.y = scaleY;
-      partRef.current.position.y = bedInfo.y + (200 * scaleY) / 2;
-      partRef.current.position.z = bedInfo.z + dBedZ;
+      partRef.current.position.y = bedInfo.y + (G.partBlockHeight * scaleY) / 2;
+      partRef.current.position.z = bedInfo.z + dBedY;
     }
 
-    // 温度变色（直接写 emissive，绕开材质结构差异）
-    const nozzleHeat = heatColor(num(state?.nozzle_temper) ?? 0);
+    // —— 温度 → emissive（公共映射 heatColor，GLB 只写 emissive，不动基色）——
+    const nozzleHeat = heatColor(tw.nozzleTemp);
     heatMaterials.toolhead.forEach((m) => m.emissive.copy(nozzleHeat).multiplyScalar(0.3));
 
-    const bedHeat = heatColor((num(state?.bed_temper) ?? 0) * 0.85);
+    // 热床是黑色 PEI 板，视觉上只该"微微发暖"
+    const bedHeat = heatColor(tw.bedTemp * 0.85);
     heatMaterials.bed.forEach((m) => m.emissive.copy(bedHeat).multiplyScalar(0.25));
 
-    // 故障：所有部件红脉冲
-    const hms = Array.isArray(state?.hms) ? state.hms.length : 0;
-    if (hms > 0) {
-      const pulse = (Math.sin(t / 200) * 0.5 + 0.5) * 0.7;
+    // —— HMS 故障：所有已识别部件红色脉冲（AMS 由叠加的 AmsLiteModel 负责）——
+    const pulse = hmsPulse(tw.hms.count, t);
+    if (pulse > 0) {
       Object.values(parts)
         .flat()
         .forEach((obj) =>
@@ -273,8 +201,8 @@ export function A1GlbModel({ state, layerIndex = null }) {
     <group>
       <primitive object={root} />
       <mesh ref={partRef} position={[bedInfo.x, bedInfo.y, bedInfo.z]} scale={[1, 0.001, 1]} castShadow>
-        <boxGeometry args={[bedInfo.w, 200, bedInfo.d]} />
-        <meshStandardMaterial color={partColor} roughness={0.72} metalness={0.05} />
+        <boxGeometry args={[bedInfo.w, A1_GEOMETRY.partBlockHeight, bedInfo.d]} />
+        <meshStandardMaterial color={tw.partColor} roughness={0.72} metalness={0.05} />
       </mesh>
     </group>
   );

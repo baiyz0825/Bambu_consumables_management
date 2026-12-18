@@ -37,5 +37,9 @@ class Settings(BaseSettings):
     实际以切片 gcode 预估值 + 预扣/确认两阶段扣减为准。
     """
 
+    stale_threshold_s: float = 10.0
+    """实时接口新鲜度阈值（秒）：事件 ``read_at`` 距今超过该值视为 ``stale``。
+    环境变量 ``STALE_THRESHOLD_S`` 可覆盖。"""
+
 
 settings = Settings()

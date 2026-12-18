@@ -14,14 +14,27 @@
  *   three.y = 打印 Z（高度，y=0 为床面）
  *   three.z = -打印 Y（热床前后；+z 朝向观察者）
  *
- * 尺寸来源：A1 公开规格 —— 打印体积 256³，机身 385×410×430。
+ * 数据联动全部走公共映射（`state-mapping.js` + `use-twin-state.js`）：
+ * 温度色 / 层位姿 / 风扇 / 腔灯 / AMS 料卷 / HMS 模块定位，本组件只保留
+ * 「把语义值应用到参数化部件」的薄层。几何常量中与建模外形相关的
+ * （BASE/POST/BEAM/…、GANTRY_OFFSET）留在本文件；打印体积、床原点、
+ * 摆动行程等契约常量在 `model-manifest.js`。
  */
 
-import { useMemo, useRef } from "react";
+import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
-const PRINT_VOLUME = 256;
+import { A1_GEOMETRY } from "./model-manifest";
+import {
+  coilStates,
+  damp,
+  hmsPulse,
+  heatColor,
+  HMS_MODULES,
+  printPose
+} from "./state-mapping";
+import { useTwinState } from "./use-twin-state";
 
 const BASE = { w: 385, h: 62, d: 410 };
 const POST = { w: 52, h: 420, d: 52, x: 168, z: -175 };
@@ -38,9 +51,6 @@ const COIL = { outer: 90, wire: 72, thickness: 44 };
 //: 横梁 = 喷头中心 + TOOL.h/2 + BEAM.h/2 = 层高 + 92 + 17 + 30 = 层高 + 139
 const GANTRY_OFFSET = TOOL.h + BEAM.h / 2 + 30;
 
-//: Bambu 的床坐标原点在床角（0..256），模型以床中心为原点
-const BED_CENTER = 128;
-
 const COLORS = {
   base: "#eceef2",
   post: "#c6ccd4",
@@ -55,36 +65,6 @@ const COLORS = {
   coilSide: "#4b5058",
   metal: "#9aa1aa"
 };
-
-const COLD = new THREE.Color("#5d6470");
-const WARM = new THREE.Color("#ff8a3d");
-const HOT = new THREE.Color("#ff3b30");
-
-const _color = new THREE.Color();
-
-/** 把温度映射成「冷灰 → 橙 → 红」。 */
-function heatColor(celsius) {
-  const c = Math.max(0, Math.min(280, Number(celsius) || 0));
-  const t = c / 280;
-  if (t < 0.5) return _color.copy(COLD).lerp(WARM, t / 0.5);
-  return _color.copy(WARM).lerp(HOT, (t - 0.5) / 0.5);
-}
-
-function num(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-/** RRGGBBAA → #RRGGBB */
-function trayColor(value, fallback = "#8e8e93") {
-  if (typeof value !== "string") return fallback;
-  const s = value.trim().replace(/^#/, "");
-  return s.length >= 6 ? `#${s.slice(0, 6)}` : fallback;
-}
-
-function damp(current, target, lambda, dt) {
-  return THREE.MathUtils.damp(current, target, lambda, dt);
-}
 
 export function A1Model({ state, layerIndex = null }) {
   const gantryRef = useRef(null);
@@ -102,93 +82,49 @@ export function A1Model({ state, layerIndex = null }) {
   const coilRefs = useRef([]);
   const partHRef = useRef(0);
 
-  const targets = useMemo(
-    () => ({ toolY: 40, toolX: 0, bedZ: 0, partH: 0, fan: 0, lamp: 0 }),
-    []
-  );
-
-  const trays = Array.isArray(state?.ams_trays) ? state.ams_trays.slice(0, 4) : [];
-  const trayColors = [0, 1, 2, 3].map((i) => trayColor(trays[i]?.color));
-  // 料卷原始自发光色：故障脉冲结束后要能恢复
-  const coilBase = trayColors.map((color) => new THREE.Color(color));
-
-  const trayNowNum = num(state?.tray_now);
-  const activeTray = trayNowNum !== null && trayNowNum >= 0 && trayNowNum < 4 ? trayNowNum : 0;
-
-  // 层索引：rows[n] = [z, xMin, xMax, yMin, yMax]
-  const layerRows = layerIndex?.layers ?? null;
+  const tw = useTwinState(state);
+  const G = A1_GEOMETRY;
 
   // 打印件占地用层索引的总体 bbox，比固定方块更接近真实投影
   const bbox = layerIndex?.bbox;
-  const partW = bbox ? Math.max(40, Math.min(150, bbox[1] - bbox[0])) : 140;
-  const partD = bbox ? Math.max(40, Math.min(150, bbox[3] - bbox[2])) : 140;
+  const partW = bbox ? Math.max(G.partFootprint.min, Math.min(G.partFootprint.max, bbox[1] - bbox[0])) : 140;
+  const partD = bbox ? Math.max(G.partFootprint.min, Math.min(G.partFootprint.max, bbox[3] - bbox[2])) : 140;
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = performance.now() / 1000;
 
-    const running = state?.gcode_state === "RUNNING";
-    const layer = num(state?.layer_num);
-    const total = num(state?.total_layer_num);
-    const progress = num(state?.progress);
-
-    const ratio = layer !== null && total ? layer / total : (progress ?? 0) / 100;
-    const clamped = Math.max(0, Math.min(1, ratio));
-
-    // —— 目标位置 ——
-    if (layerRows && layerRows.length > 0 && layer !== null) {
-      const index = Math.max(1, Math.min(layerRows.length, Math.round(layer)));
-      const row = layerRows[index - 1];
-      const xMin = row[1];
-      const xMax = row[2];
-      const yMin = row[3];
-      const yMax = row[4];
-      // 层内没有逐条轨迹，按时间沿 bbox 对角线匀速插值（刻意取舍）
-      const fraction = running ? (t * 0.35) % 1 : 0.5;
-      const printX = xMin + (xMax - xMin) * fraction;
-      const printY = yMin + (yMax - yMin) * fraction;
-
-      targets.toolX = printX - BED_CENTER;
-      targets.bedZ = -(printY - BED_CENTER);
-      targets.toolY = row[0];
-      targets.partH = row[0];
-    } else {
-      targets.toolY = 10 + clamped * (PRINT_VOLUME - 30);
-      targets.toolX = running ? Math.sin(t * 1.15) * 82 : 0;
-      targets.bedZ = running ? Math.sin(t * 0.72) * 54 : 0;
-      targets.partH = clamped * 200;
-    }
+    // —— 层进度 → 位姿（公共映射）——
+    const pose = printPose(tw, layerIndex, t);
 
     // —— 阻尼跟随 ——
     if (gantryRef.current) {
       // 横梁中心比喷嘴尖端高 GANTRY_OFFSET，保证喷嘴落在当前层高
       gantryRef.current.position.y = damp(
         gantryRef.current.position.y,
-        targets.toolY + GANTRY_OFFSET,
+        pose.layerZ + GANTRY_OFFSET,
         6,
         dt
       );
     }
     if (toolRef.current) {
-      toolRef.current.position.x = damp(toolRef.current.position.x, targets.toolX, 7, dt);
+      toolRef.current.position.x = damp(toolRef.current.position.x, pose.toolX, 7, dt);
     }
     if (bedRef.current) {
-      bedRef.current.position.z = damp(bedRef.current.position.z, targets.bedZ, 5, dt);
+      bedRef.current.position.z = damp(bedRef.current.position.z, pose.bedY, 5, dt);
     }
     if (partRef.current) {
-      const h = damp(partHRef.current, targets.partH, 5, dt);
+      const h = damp(partHRef.current, pose.partH, 5, dt);
       partHRef.current = h;
-      const scaleY = Math.max(0.001, h / 200);
+      const scaleY = Math.max(0.001, h / G.partBlockHeight);
       partRef.current.scale.y = scaleY;
-      partRef.current.position.y = (200 * scaleY) / 2;
+      partRef.current.position.y = (G.partBlockHeight * scaleY) / 2;
     }
 
-    // —— 温度颜色（喷嘴 / 热床）——
-    const nozzleT = num(state?.nozzle_temper) ?? 0;
-    const bedT = num(state?.bed_temper) ?? 0;
-    const nozzleHeat = heatColor(nozzleT).clone();
+    // —— 温度颜色（公共映射 heatColor；喷嘴 / 热床）——
+    const nozzleHeat = heatColor(tw.nozzleTemp);
     // 热床是黑色 PEI 板，60℃ 时视觉上只该"微微发暖"，不要渲染成通红
-    const bedHeat = heatColor(bedT * 0.85).clone();
+    const bedHeat = heatColor(tw.bedTemp * 0.85);
     if (nozzleMatRef.current) {
       nozzleMatRef.current.color.copy(nozzleHeat);
       nozzleMatRef.current.emissive.copy(nozzleHeat).multiplyScalar(0.3);
@@ -197,50 +133,38 @@ export function A1Model({ state, layerIndex = null }) {
       bedMatRef.current.emissive.copy(bedHeat).multiplyScalar(0.1);
     }
 
-    // —— 风扇 ——
-    const fanSpeed = num(state?.cooling_fan_speed) ?? 0;
-    targets.fan = fanSpeed > 100 ? fanSpeed / 255 : fanSpeed / 100;
+    // —— 风扇（公共映射 fanRatio）——
     if (fanRef.current) {
-      fanRef.current.rotation.z += dt * targets.fan * 26;
+      fanRef.current.rotation.z += dt * tw.fanRatio * 26;
     }
 
-    // —— 腔灯 ——
-    const lightOn = state?.lights?.chamber_light === "on";
-    targets.lamp = lightOn ? 1.8 : 0;
+    // —— 腔灯（公共映射 lightOn）——
     if (lampRef.current) {
-      lampRef.current.intensity = damp(lampRef.current.intensity, targets.lamp, 8, dt);
+      lampRef.current.intensity = damp(lampRef.current.intensity, tw.lightOn ? 1.8 : 0, 8, dt);
     }
 
-    // —— HMS 故障：按模块号定位部件 ——
+    // —— HMS 故障：按模块号定位部件（公共映射 resolveHms）——
     // ecode 前两位是模块号：03 运动控制 / 05 主板 / 07 AMS / 0C 视觉
-    const hmsList = Array.isArray(state?.hms) ? state.hms : [];
-    const modules = new Set(hmsList.map((item) => String(item?.module ?? "").toUpperCase()));
-    const known = ["03", "05", "07"];
-    const hasKnown = known.some((code) => modules.has(code));
-    const allOn = hmsList.length > 0 && !hasKnown;
-    const pulse = hmsList.length > 0 ? (Math.sin(t * 5) * 0.5 + 0.5) * 0.8 : 0;
+    const modules = tw.hms.modules;
+    const allOn = tw.hms.unknown;
+    const pulse = hmsPulse(tw.hms.count, t);
 
     const paint = (material, active) => {
       if (!material) return;
       material.emissive.setRGB(active ? pulse : 0, 0, 0);
     };
 
-    paint(frameMatRef.current, allOn || modules.has("05"));
-    columnMats.current.forEach((material) => paint(material, allOn || modules.has("03")));
-    paint(beamMatRef.current, allOn || modules.has("03"));
-    paint(toolMatRef.current, allOn || modules.has("03") || modules.has("05"));
+    paint(frameMatRef.current, allOn || modules.has(HMS_MODULES.mainboard));
+    columnMats.current.forEach((material) => paint(material, allOn || modules.has(HMS_MODULES.motion)));
+    paint(beamMatRef.current, allOn || modules.has(HMS_MODULES.motion));
+    paint(toolMatRef.current, allOn || modules.has(HMS_MODULES.motion) || modules.has(HMS_MODULES.mainboard));
 
-    const amsFault = allOn || modules.has("07");
-    coilRefs.current.forEach((mat, index) => {
+    // —— AMS 料卷（公共映射 coilStates：颜色 / 换料目标槽 / AMS 故障）——
+    coilStates(tw, t).forEach((coil, index) => {
+      const mat = coilRefs.current[index];
       if (!mat) return;
-      const active = num(state?.tray_tar) === index;
-      if (amsFault) {
-        mat.emissive.setRGB(pulse, 0, 0);
-        mat.emissiveIntensity = 1;
-      } else {
-        mat.emissive.copy(coilBase[index]);
-        mat.emissiveIntensity = active ? 0.5 + Math.sin(t * 6) * 0.3 : 0.12;
-      }
+      mat.emissive.copy(coil.emissive);
+      mat.emissiveIntensity = coil.intensity;
     });
   });
 
@@ -374,9 +298,9 @@ export function A1Model({ state, layerIndex = null }) {
 
         {/* 打印件：高度随层数生长 */}
         <mesh ref={partRef} position={[0, 0, 0]} scale={[1, 0.001, 1]} castShadow>
-          <boxGeometry args={[partW, 200, partD]} />
+          <boxGeometry args={[partW, G.partBlockHeight, partD]} />
           <meshStandardMaterial
-            color={trayColors[activeTray] ?? trayColors[0]}
+            color={tw.trayColors[tw.activeTray] ?? tw.trayColors[0]}
             roughness={0.72}
             metalness={0.05}
             transparent
@@ -425,8 +349,8 @@ export function A1Model({ state, layerIndex = null }) {
                   ref={(el) => {
                     coilRefs.current[i] = el;
                   }}
-                  color={trayColors[i]}
-                  emissive={trayColors[i]}
+                  color={tw.trayColors[i]}
+                  emissive={tw.trayColors[i]}
                   emissiveIntensity={0.12}
                   roughness={0.68}
                   metalness={0.05}

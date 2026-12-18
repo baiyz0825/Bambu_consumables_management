@@ -9,16 +9,16 @@
  *
  * 方案：用 three.js 参数化几何画一个示意级的 AMS Lite，叠加在 GLB 旁边。
  * 几何与联动逻辑提取自 a1-model.js（参数化兜底模型），保证两种模式下观感一致。
- *
- * 联动：
- * - 料盘颜色来自 state.ams_trays[0..3].color（RRGGBBAA → #RRGGBB）
- * - 换料时目标槽位（tray_tar）的线材自发光脉冲
- * - HMS 模块 07（AMS）或未知模块故障时，四个料盘红色脉冲
+ * 数据联动（料卷颜色 / 换料目标槽高亮 / HMS 模块 07 故障脉冲）
+ * 走公共映射（`state-mapping.js` + `use-twin-state.js`），本组件只是薄层。
  */
 
-import { useMemo, useRef } from "react";
+import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+
+import { coilStates } from "./state-mapping";
+import { useTwinState } from "./use-twin-state";
 
 /** 料盘尺寸：外径 90 / 线材外沿 72 / 盘厚 44（与参数化模型一致） */
 const COIL = { outer: 90, wire: 72, thickness: 44 };
@@ -26,18 +26,6 @@ const COIL = { outer: 90, wire: 72, thickness: 44 };
 const AMS_FRAME = "#c3c8d0";
 const COIL_SIDE = "#4b5058";
 const TOOL_DARK = "#3c4149";
-
-function num(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-/** RRGGBBAA → #RRGGBB */
-function trayColor(value, fallback = "#8e8e93") {
-  if (typeof value !== "string") return fallback;
-  const s = value.trim().replace(/^#/, "");
-  return s.length >= 6 ? `#${s.slice(0, 6)}` : fallback;
-}
 
 /**
  * 4 个料盘位置 [y, z]：2 行 × 2 列，纵向拉开到盘径的 1.3 倍，
@@ -52,38 +40,17 @@ const COIL_POSITIONS = [
 
 export function AmsLiteModel({ state }) {
   const coilRefs = useRef([]);
-
-  const trays = Array.isArray(state?.ams_trays) ? state.ams_trays.slice(0, 4) : [];
-  const trayColors = useMemo(
-    () => [0, 1, 2, 3].map((i) => trayColor(trays[i]?.color)),
-    [trays]
-  );
-  // 料卷原始自发光色：故障脉冲结束后要能恢复
-  const coilBase = useMemo(
-    () => trayColors.map((color) => new THREE.Color(color)),
-    [trayColors.join(",")]
-  );
+  const tw = useTwinState(state);
 
   useFrame(() => {
     const t = performance.now() / 1000;
 
-    // —— HMS 故障：模块 07 = AMS；未知模块时全部件告警（与打印机本体策略一致）——
-    const hmsList = Array.isArray(state?.hms) ? state.hms : [];
-    const modules = new Set(hmsList.map((item) => String(item?.module ?? "").toUpperCase()));
-    const hasKnown = ["03", "05", "07"].some((code) => modules.has(code));
-    const amsFault = hmsList.length > 0 && (!hasKnown || modules.has("07"));
-    const pulse = hmsList.length > 0 ? (Math.sin(t * 5) * 0.5 + 0.5) * 0.8 : 0;
-
-    coilRefs.current.forEach((mat, index) => {
+    // 料卷状态：颜色 / 换料目标槽脉冲 / AMS 故障（公共映射）
+    coilStates(tw, t).forEach((coil, index) => {
+      const mat = coilRefs.current[index];
       if (!mat) return;
-      const active = num(state?.tray_tar) === index;
-      if (amsFault) {
-        mat.emissive.setRGB(pulse, 0, 0);
-        mat.emissiveIntensity = 1;
-      } else {
-        mat.emissive.copy(coilBase[index]);
-        mat.emissiveIntensity = active ? 0.5 + Math.sin(t * 6) * 0.3 : 0.12;
-      }
+      mat.emissive.copy(coil.emissive);
+      mat.emissiveIntensity = coil.intensity;
     });
   });
 
@@ -120,8 +87,8 @@ export function AmsLiteModel({ state }) {
                 ref={(el) => {
                   coilRefs.current[i] = el;
                 }}
-                color={trayColors[i]}
-                emissive={trayColors[i]}
+                color={tw.trayColors[i]}
+                emissive={tw.trayColors[i]}
                 emissiveIntensity={0.12}
                 roughness={0.68}
                 metalness={0.05}
