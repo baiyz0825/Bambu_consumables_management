@@ -30,8 +30,6 @@ import { damp, heatColor, hmsPulse, printPose, resolveHmsAnchors, selectionColor
 import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
-const TARGET_HEIGHT_MM = A1_GEOMETRY.printerHeightMM;
-
 /** 锚点部件列表 → 带 emissive 的材质列表（HMS 脉冲 / 温度变色共用）。 */
 function collectEmissiveMaterials(list) {
   const out = [];
@@ -47,8 +45,17 @@ function collectEmissiveMaterials(list) {
   return out;
 }
 
-export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateChangeActive = false, selectedAnchor = null }) {
-  const { scene } = useGLTF("/models/a1.glb");
+export function A1GlbModel({
+  state,
+  layerIndex = null,
+  hidePart = false,
+  plateChangeActive = false,
+  selectedAnchor = null,
+  modelEntry = null
+}) {
+  const G = modelEntry?.geometry ?? A1_GEOMETRY;
+  const glbPath = modelEntry?.glbPath ?? "/models/a1.glb";
+  const { scene } = useGLTF(glbPath);
   const tw = useTwinState(state);
 
   // 归一化 + 材质克隆（避免改一个部件的颜色影响全部）
@@ -76,7 +83,7 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
     const size = new THREE.Vector3();
     box.getSize(size);
 
-    const scale = size.y > 0 ? TARGET_HEIGHT_MM / size.y : 1;
+    const scale = size.y > 0 ? G.printerHeightMM / size.y : 1;
     clone.scale.setScalar(scale);
 
     const scaled = new THREE.Box3().setFromObject(clone);
@@ -88,7 +95,7 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
     clone.position.y -= scaled.min.y;
 
     return clone;
-  }, [scene]);
+  }, [scene, G]);
 
   // 克隆出来的材质列表（T3-7c）：仅在卸载时释放——scene（含几何与纹理）
   // 是 useGLTF 的全局缓存，绝不能 dispose；克隆材质是每次挂载新建的，
@@ -153,7 +160,8 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
   // 热床位置（世界坐标），用于放打印件
   const bedInfo = useMemo(() => {
     if (parts.bed.length === 0) {
-      return { x: 0, y: 2, z: 0, w: 200, d: 200 };
+      const fallback = G.buildVolume * 0.7;
+      return { x: 0, y: 2, z: 0, w: fallback, d: fallback };
     }
     const box = new THREE.Box3();
     parts.bed.forEach((o) => box.expandByObject(o));
@@ -165,10 +173,10 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
       x: center.x,
       y: box.max.y,
       z: center.z,
-      w: Math.min(220, size.x * 0.8) || 180,
-      d: Math.min(220, size.z * 0.8) || 180
+      w: Math.min(G.partFootprint.max, Math.max(G.partFootprint.min, size.x * 0.8)) || G.buildVolume * 0.7,
+      d: Math.min(G.partFootprint.max, Math.max(G.partFootprint.min, size.z * 0.8)) || G.buildVolume * 0.7
     };
-  }, [parts]);
+  }, [parts, G]);
 
   const partRef = useRef(null);
   const partHRef = useRef(0);
@@ -184,7 +192,10 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
     const t = reduced ? 0 : performance.now() / 1000;
 
     // —— 层进度 → 位姿（公共映射；换盘层时喷头示意移向 AMS 侧）——
-    const pose = printPose(tw, layerIndex, t, { plateChange: plateChangeActive });
+    const pose = printPose(tw, layerIndex, t, {
+      plateChange: plateChangeActive,
+      geometry: G
+    });
 
     // GLB 部件有建模零位：以首帧目标为零点做增量位移，避免瞬移
     if (zeroY.current === null) zeroY.current = pose.layerZ;
@@ -216,7 +227,6 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
     if (partRef.current) {
       const h = damp(partHRef.current, pose.partH, 5, dt);
       partHRef.current = h;
-      const G = A1_GEOMETRY;
       const scaleY = Math.max(0.001, h / G.partBlockHeight);
       partRef.current.scale.y = scaleY;
       partRef.current.position.y = bedInfo.y + (G.partBlockHeight * scaleY) / 2;
@@ -277,7 +287,7 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
       {/* 打印件：随层生长（有真实几何时由 PrintedObject 接管，此处隐藏） */}
       {hidePart ? null : (
         <mesh ref={partRef} position={[bedInfo.x, bedInfo.y, bedInfo.z]} scale={[1, 0.001, 1]} castShadow>
-          <boxGeometry args={[bedInfo.w, A1_GEOMETRY.partBlockHeight, bedInfo.d]} />
+          <boxGeometry args={[bedInfo.w, G.partBlockHeight, bedInfo.d]} />
           <meshStandardMaterial color={tw.partColor} roughness={0.72} metalness={0.05} />
         </mesh>
       )}

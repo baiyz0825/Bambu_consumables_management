@@ -68,7 +68,14 @@ const COLORS = {
   metal: "#9aa1aa"
 };
 
-export function A1Model({ state, layerIndex = null, hidePart = false, plateChangeActive = false, selectedAnchor = null }) {
+export function A1Model({
+  state,
+  layerIndex = null,
+  hidePart = false,
+  plateChangeActive = false,
+  selectedAnchor = null,
+  hideAms = false
+}) {
   const gantryRef = useRef(null);
   const toolRef = useRef(null);
   const bedRef = useRef(null);
@@ -354,6 +361,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       </mesh>
 
       {/* ============ AMS lite（独立落地支架） ============ */}
+      {hideAms ? null : (
       <group position={[400, 0, -70]} scale={0.82} userData={{ anchor: "ams" }}>
         {/* 支架立柱：放在料盘靠机器一侧，避免遮挡盘面 */}
         {[-1, 1].map((side) => (
@@ -425,6 +433,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
           </group>
         ))}
       </group>
+      )}
 
       {/* 地面：靠容器级 ContactShadows 提供落地感（浅色/深色主题通用） */}
     </group>

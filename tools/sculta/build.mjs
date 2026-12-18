@@ -39,7 +39,10 @@ const MAX_PART_TOTAL_BYTES = 10 * 1024 * 1024;
 /** 每个脚本必须覆盖的锚点（key = ANCHOR_CONTRACT 键，值可为数量下限或 true）。 */
 const REQUIRED_ANCHORS = {
   "a1-sculta.pipe": { toolhead: true, gantry: true, bed: true, screen: true },
-  "ams-lite-sculta.pipe": { ams: true }
+  "ams-lite-sculta.pipe": { ams: true },
+  "a1-mini-sculta.pipe": { toolhead: true, gantry: true, bed: true, screen: true },
+  "p1s-sculta.pipe": { toolhead: true, gantry: true, bed: true, screen: true },
+  "x1c-sculta.pipe": { toolhead: true, gantry: true, bed: true, screen: true }
 };
 
 const checkOnly = process.argv.includes("--check");

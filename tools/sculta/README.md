@@ -1,4 +1,4 @@
-# tools/sculta —— Sculta 数字孪生资产管线（T5-1）
+# tools/sculta —— Sculta 数字孪生资产管线（T5-1 / T5-2 / T5-4）
 
 用 [Sculta](https://github.com/wrong-nebula/sculta)（`sculta-3d` npm 包，Rust/WASM
 CSG 建模内核）从声明式 `.pipe` 脚本生成数字孪生 GLB 资产，供
@@ -14,6 +14,9 @@ tools/sculta/
 ├── parts-README.md       # T5-3 可打印件参数手册（建议参数/观察点/预设对照）
 ├── scripts/
 │   ├── a1-sculta.pipe        # A1 简化整机（龙门/喷头/热床/屏幕/机身）
+│   ├── a1-mini-sculta.pipe   # A1 mini 单立柱悬臂示意整机
+│   ├── p1s-sculta.pipe       # P1P/P1S 封闭机箱示意整机
+│   ├── x1c-sculta.pipe       # X1C 深色封闭机箱示意整机
 │   ├── ams-lite-sculta.pipe  # AMS Lite 料仓（frame + coil_0..coil_3）
 │   └── parts/                # T5-3 可打印校准/实用件（.pipe → frontend/public/parts/*.stl）
 └── README.md             # 本文件
@@ -41,26 +44,25 @@ findings、GLB 节点命名不符合契约）都会以非零码退出。
 | 文件（frontend/public/models/） | 大小 | 内容 | 锚点 |
 |---|---|---|---|
 | `a1-sculta.glb` | ~16 KB | A1 简化整机：机身 + 龙门 + 喷头 + 热床 + 屏幕（~272 tris） | `bed→heatbed` / `gantry` / `toolhead` / `screen`，`body` 为机身 |
+| `a1-mini-sculta.glb` | ~15 KB | A1 mini 单立柱悬臂示意整机（180³，~260 tris） | 同上 |
+| `p1s-sculta.glb` | ~16 KB | P1P/P1S 封闭机箱示意整机（256³，~306 tris） | 同上 |
+| `x1c-sculta.glb` | ~16 KB | X1/X1C/X1E 深色封闭机箱示意整机（256³，~306 tris） | 同上 |
 | `ams-lite-sculta.glb` | ~40 KB | AMS Lite：支架 + 4 料卷位（~1122 tris） | 根节点 `ams`，子节点 `coil_0..coil_3` + `frame` |
 
-两产物均远小于 2MB，**入库提交**（twin 现有 `a1.glb` 也入库；全新 checkout 无需
+五份 GLB 均远小于 2MB，**入库提交**（twin 现有 `a1.glb` 也入库；全新 checkout 无需
 本地装 Sculta 即可跑 frontend 测试与构建）。
 
-## 接入 twin（T5-1d，人工目检后执行，本任务未改动 twin 代码）
+## 接入 twin（T5-2 已接线）
 
 `MODEL_REGISTRY` / `ANCHOR_CONTRACT` 定义在
-`frontend/components/printer/twin/model-manifest.js`，当前 a1 条目仍指向
-`/models/a1.glb`（官方 CAD 转换）。切换到 Sculta 产物只需：
+`frontend/components/printer/twin/model-manifest.js`：
 
-1. 把 a1 条目 `glbPath` 改为 `"/models/a1-sculta.glb"`（或在 `MODEL_REGISTRY`
-   加新机型条目 `id`/`glbPath`，并在 `twin-view.js` 的 `MODEL_IMPLEMENTATIONS`
-   绑定组件）；
-2. twin 加载器会按「整机高度 ≈ 430mm」自动缩放、底部对齐床面、水平居中，
-   无需改几何常量（产物按 A1 公开规格等比例建模）；
-3. AMS：现有 a1 条目走参数化叠加层 `ams-lite-model.js`（`needsAmsOverlay`
-   语义）。若要用 `ams-lite-sculta.glb` 替代叠加层，需在 twin 组件里加载它并
-   挂到机身右侧——**本任务未实现该挂载**，产物已按 ams 锚点契约命名备用。
-4. 切换前先人工目检渲染效果（`npm run dev` → 数字孪生页面）。
+- `a1` 默认仍指向 `/models/a1.glb`（官方 CAD 转换），保留现有观感；
+- `a1mini` 指向 `a1-mini-sculta.glb`，`p1` 指向 `p1s-sculta.glb`，`x1` 指向
+  `x1c-sculta.glb`；各条目带独立构建体积、床中心、待机位与 AMS 外观配置；
+- GLB 缺失或加载失败时由 `FallbackPrinterModel` 按同一份几何配置降级；
+- 变体 GLB 为公开规格的**示意级**结构，不是官方精细 CAD，未做实机外观验收；
+- `ams-lite-sculta.glb` 仍作为备用资产入库，twin 当前使用参数化 AMS 叠加层。
 
 ## 建模脚本语法要点（踩坑记录）
 
@@ -82,6 +84,8 @@ findings、GLB 节点命名不符合契约）都会以非零码退出。
   （真实 ~20° 后仰：对已旋转零件做布尔并会与底座干涉，见上）。
 - AMS：料卷简化为带中心孔厚环（真实为「线材卷+双侧盘片」）；进料器方块与
   黄色送丝齿轮省略。
+- A1 mini / P1S / X1C：以悬臂/封闭机箱的尺寸与锚点关系为主，省略真实曲面、
+  门板、线缆与内部细节；只用于数字孪生结构与联动，不代表官方外观精度。
 
 ## 可复现性
 

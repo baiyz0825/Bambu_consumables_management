@@ -1,0 +1,38 @@
+# T5-2b: Bambu Lab X1C 简化整机（示意级，可被 twin 按锚点驱动）。
+#
+# 与 P1S 共用 389×389×457mm 机箱与 256³ 构建体积，用深色机身区分；
+# 不是官方 CAD，仅保证尺寸/锚点契约与可复现 lint。
+
+units("mm")
+
+body = union([
+    box(389, 389, 40) | move(0, 0, 20),
+    box(28, 389, 379) | move(-180.5, 0, 227.5),
+    box(28, 389, 379) | move(180.5, 0, 227.5),
+    box(389, 389, 42) | move(0, 0, 436),
+    box(337, 24, 381) | move(0, -182.5, 228.5)
+]) | mat("x1c_body", color=(0.12, 0.13, 0.15), metallic=0.28, roughness=0.46)
+body = body | group("body") | pivot("base")
+
+bed = box(256, 256, 8)
+    | add(box(110, 170, 28), at=(0, -20, -18))
+    | mat("x1c_bed", color=(0.08, 0.08, 0.09), roughness=0.7)
+    | group("bed/heatbed") | pivot("base")
+bed = bed | move(0, 0, 72)
+
+gantry = box(333, 40, 42)
+    | mat("x1c_gantry", color=(0.26, 0.28, 0.32), metallic=0.42, roughness=0.42)
+    | group("gantry") | pivot("base")
+gantry = gantry | move(0, -140, 320)
+
+toolhead = box(70, 58, 100)
+    | add(cyl(8, 90, segs=24), at=(0, 0, -75))
+    | mat("x1c_toolhead", color=(0.16, 0.17, 0.20), metallic=0.32, roughness=0.46)
+    | group("toolhead") | pivot("base")
+toolhead = toolhead | move(0, -91, 270)
+
+screen = box(60, 10, 45)
+    | add(box(12, 12, 24), at=(0, 6, -34.5))
+    | mat("x1c_screen", color=(0.04, 0.05, 0.07), roughness=0.3)
+    | group("screen") | pivot("base")
+screen = screen | move(132, 178, 86.5)

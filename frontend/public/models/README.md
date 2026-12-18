@@ -1,10 +1,15 @@
 # 真实模型放置目录
 
-把 A1 的 GLB 模型放成 **`a1.glb`**（与本文件同级），数字孪生会自动切换为真实模型。
+数字孪生按 `printer.model` 在本目录选择 GLB；缺失或加载失败时回退到参数化模型。
 
-```
-frontend/public/models/a1.glb
-```
+| 文件 | 机型 | 来源 / 说明 |
+|---|---|---|
+| `a1.glb` | A1 | 官方结构 CAD 转换（25 个装配部件） |
+| `a1-sculta.glb` | A1（备选） | `tools/sculta` 生成的示意级替换资产 |
+| `a1-mini-sculta.glb` | A1 mini | 单立柱悬臂、180³ 示意级资产 |
+| `p1s-sculta.glb` | P1P / P1S | 封闭机箱、256³ 示意级资产 |
+| `x1c-sculta.glb` | X1 / X1C / X1E | 深色封闭机箱、256³ 示意级资产 |
+| `ams-lite-sculta.glb` | AMS Lite | 备用独立资产（当前 twin 仍用参数化 AMS 叠加） |
 
 ## 模型契约（source of truth）
 
@@ -14,8 +19,9 @@ frontend/public/models/a1.glb
 frontend/components/printer/twin/model-manifest.js
 ```
 
-- **机型注册表**：`printer.model`（如 "A1"）→ 模型条目（GLB 路径 + 参数化回退 + 几何常量）。
-  匹配规则：小写去空白后包含条目 `id`；**未知机型一律回退默认机型 a1**。
+- **机型注册表**：`printer.model`（如 "A1 mini"、"P1S"、"X1 Carbon"）→ 模型条目
+  （GLB 路径 + 参数化布局 + AMS 配置 + 几何常量）。匹配先做别名精确匹配，
+  再按 `a1mini → a1 → p1 → x1` 的顺序做包含匹配；**未知机型一律回退默认机型 a1**。
 - **统一状态映射**：温度色 / 层位姿 / 风扇 / 腔灯 / AMS 料卷 / HMS 模块定位
   由 `twin/state-mapping.js`（纯函数）+ `twin/use-twin-state.js`（归一化 hook）
   提供，GLB 与参数化模型共用，各自只实现"把值应用到对应部件"的薄层。
@@ -63,26 +69,29 @@ a1 条目的 `needsAmsOverlay` 置为 `false`（或直接移除叠加渲染）�
 
 ## 几何/行程常量
 
-定义在 `model-manifest.js` 的 `A1_GEOMETRY`，两种模型共用：
+定义在 `model-manifest.js`：`A1_GEOMETRY`、`A1_MINI_GEOMETRY`、`P1_GEOMETRY`、
+`X1_GEOMETRY`，GLB 与参数化模型共用同一份条目几何：
 
-- 构建体积 256³；GLB 按「整机高度 ≈ 430mm」自动缩放，底部对齐床面，水平居中
-- Bambu 床坐标原点在床角（0..256），模型以床中心为原点（`bedCenter: 128`）
-- 热床 / 龙门行程由构建体积推出（±128mm）
-- 空闲（无层索引）摆动：喷头 X ±82、热床 Y ±54 的正弦示意动画
+- A1：构建体积 256³，整机高 430mm，床中心 128
+- A1 mini：构建体积 180³，整机高 365mm，床中心 90
+- P1 / X1：构建体积 256³，整机高 457mm，床中心 128
+- GLB 按条目 `printerHeightMM` 自动缩放，底部对齐床面、水平居中
+- 热床 / 龙门行程与无层索引时的估算高度均从对应条目几何读取；固件不回传
+  喷头坐标，层内位置始终标注为估算
 
 ## 接入新机型（T5-1 Sculta 资产管线）
 
-1. 在 `model-manifest.js` 的 `MODEL_REGISTRY` 增加条目（`id` 参与
-   `printer.model` 模糊匹配；GLB 路径指向 `public/models/<id>.glb`）；
-2. 在 `twin/twin-view.js` 的 `MODEL_IMPLEMENTATIONS` 绑定该机型的
-   `GlbModel / ProceduralModel / AccessoryModel` 组件实现；
-3. GLB 节点命名遵循上面的锚点关键词（或为该机型扩展 `ANCHOR_CONTRACT`）；
-4. 若几何常量不同，为条目提供独立 geometry 块，并让 `state-mapping.js`
-   的位姿映射消费它（当前固定消费 `A1_GEOMETRY`）。
+1. 在 `model-manifest.js` 的 `MODEL_REGISTRY` 增加条目（`id` / `aliases` 参与
+   匹配，并提供独立 `geometry`、`glbPath`、`layout`、`ams` 配置）；
+2. 在 `tools/sculta/scripts/` 增加 `.pipe` 并在 `build.mjs` 的 `REQUIRED_ANCHORS`
+   登记，运行 `node build.mjs` 生成 GLB；
+3. GLB 节点命名遵循上面的锚点关键词；
+4. `TwinView` 会自动使用通用 GLB 加载器与 `FallbackPrinterModel`；如需专属
+   组件，再在 `twin-view.js` 的 `MODEL_IMPLEMENTATIONS` 覆盖绑定。
 
 ## 单位与朝向
 
-- 加载器按「整机高度 ≈ 430mm」自动缩放，底部对齐床面，水平居中
+- 加载器按条目 `printerHeightMM` 自动缩放，底部对齐床面，水平居中
 - 不必手动调比例
 - 朝向：假设 Z 轴向下为床面、Y 轴向上（Three.js 惯例）；若模型躺倒，需在 Blender 里先转正
 

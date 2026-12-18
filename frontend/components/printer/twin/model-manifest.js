@@ -9,9 +9,10 @@
  * - 尺寸常量：构建体积、归一化高度、床坐标原点、待机位与层内扫描速率
  *
  * 接入新机型（如 T5-1 Sculta 资产管线）时：
- * 1. 在 `MODEL_REGISTRY` 增加条目（`id` 用于 `printer.model` 模糊匹配）；
- * 2. 在 `twin-view.js` 的 `MODEL_IMPLEMENTATIONS` 绑定该机型的组件实现；
- * 3. 若几何常量不同，为该机型提供独立的 geometry 块并在 state-mapping 消费。
+ * 1. 在 `MODEL_REGISTRY` 增加条目（`id` 与 `aliases` 用于 `printer.model` 匹配）；
+ * 2. 为条目提供独立 geometry（构建体积、行程、待机位、打印件范围）；
+ * 3. 在 `twin-view.js` 的 `MODEL_IMPLEMENTATIONS` 绑定该机型的组件实现；
+ * 4. GLB 节点命名遵守 `ANCHOR_CONTRACT`，由 `state-mapping` 按条目几何驱动。
  * 未知机型一律回退默认机型（`DEFAULT_MODEL_ID`）。
  */
 
@@ -90,6 +91,9 @@ export function collectAnchorParts(root) {
  * 尺寸来源：A1 公开规格 —— 打印体积 256³，整机高 430。
  */
 export const A1_GEOMETRY = {
+  /** 整机外形宽/深（公开规格，用于参数化回退与场景构图） */
+  bodyWidthMM: 420,
+  bodyDepthMM: 380,
   /** 构建体积边长 256³ */
   buildVolume: 256,
   /** GLB 归一化目标整机高度 */
@@ -116,34 +120,131 @@ export const A1_GEOMETRY = {
   partFootprint: { min: 40, max: 150 }
 };
 
+/**
+ * Bambu Lab A1 mini（公开规格：180³ 构建体积，整机约 347×315×365mm）。
+ * 单立柱悬臂结构，几何与 A1 不同，双机驱动需消费各自 geometry。
+ */
+export const A1_MINI_GEOMETRY = {
+  bodyWidthMM: 335,
+  bodyDepthMM: 300,
+  buildVolume: 180,
+  printerHeightMM: 365,
+  bedCenter: 90,
+  bedTravelMM: 180,
+  gantryTravelMM: 180,
+  standbyPose: { toolX: -68, bedY: 62, layerZ: 30 },
+  plateChangePose: { toolX: 90 },
+  sweepRate: 0.5,
+  idleLayerZ: { min: 8, margin: 24 },
+  partBlockHeight: 140,
+  partFootprint: { min: 28, max: 105 }
+};
+
+/**
+ * Bambu Lab P1P / P1S（公开规格：256³ 构建体积，整机约 389×389×457mm）。
+ * GLB 为 Sculta 生成的示意级结构，真实外观以官方 CAD 为准。
+ */
+export const P1_GEOMETRY = {
+  bodyWidthMM: 389,
+  bodyDepthMM: 389,
+  buildVolume: 256,
+  printerHeightMM: 457,
+  bedCenter: 128,
+  bedTravelMM: 256,
+  gantryTravelMM: 256,
+  standbyPose: { toolX: -96, bedY: 90, layerZ: 40 },
+  plateChangePose: { toolX: 128 },
+  sweepRate: 0.5,
+  idleLayerZ: { min: 10, margin: 30 },
+  partBlockHeight: 200,
+  partFootprint: { min: 40, max: 150 }
+};
+
+/**
+ * Bambu Lab X1 / X1C / X1E（公开规格：256³ 构建体积，整机约 389×389×457mm）。
+ */
+export const X1_GEOMETRY = {
+  ...P1_GEOMETRY
+};
+
 const A1_ENTRY = {
   id: "a1",
   label: "Bambu Lab A1",
+  aliases: ["a1"],
   glbPath: "/models/a1.glb",
-  geometry: A1_GEOMETRY
+  geometry: A1_GEOMETRY,
+  layout: "gantry",
+  ams: { kind: "lite", position: [420, 0, -70], scale: 0.82 }
 };
 
-/** 机型注册表：id → 模型条目。`printer.model` 归一化后包含 id 即命中。 */
+const A1_MINI_ENTRY = {
+  id: "a1mini",
+  label: "Bambu Lab A1 mini",
+  aliases: ["a1mini", "a1m"],
+  glbPath: "/models/a1-mini-sculta.glb",
+  geometry: A1_MINI_GEOMETRY,
+  layout: "cantilever",
+  ams: { kind: "lite", position: [318, 0, -58], scale: 0.7 }
+};
+
+const P1_ENTRY = {
+  id: "p1",
+  label: "Bambu Lab P1P / P1S",
+  aliases: ["p1", "p1p", "p1s"],
+  glbPath: "/models/p1s-sculta.glb",
+  geometry: P1_GEOMETRY,
+  layout: "enclosed",
+  ams: { kind: "standard", position: [382, 0, -18], scale: 0.72 }
+};
+
+const X1_ENTRY = {
+  id: "x1",
+  label: "Bambu Lab X1 / X1C / X1E",
+  aliases: ["x1", "x1c", "x1e", "x1carbon"],
+  glbPath: "/models/x1c-sculta.glb",
+  geometry: X1_GEOMETRY,
+  layout: "enclosed",
+  ams: { kind: "standard", position: [382, 0, -18], scale: 0.72 }
+};
+
+/**
+ * 机型注册表：id → 模型条目。
+ * 顺序有意让 a1mini 位于 a1 之前，避免 "A1 mini" 被较短的 "a1" 抢先命中。
+ */
 export const MODEL_REGISTRY = {
-  a1: A1_ENTRY
+  a1mini: A1_MINI_ENTRY,
+  a1: A1_ENTRY,
+  p1: P1_ENTRY,
+  x1: X1_ENTRY
 };
 
 /** 未知机型 / 未传机型时的默认条目。 */
 export const DEFAULT_MODEL_ID = "a1";
 
 /**
- * `printer.model`（如 "A1"、"A1 mini"、"X1C"）→ 模型条目。
- * 匹配规则：小写并去空白/连接符后包含条目 id；未命中回退默认机型。
+ * 归一化机型名：小写并移除空白、连接符与其他符号。
+ */
+export function normalizeModelName(model) {
+  return typeof model === "string" ? model.toLowerCase().replace(/[^a-z0-9]+/g, "") : "";
+}
+
+/**
+ * `printer.model`（如 "Bambu Lab A1"、"A1 mini"、"X1C"）→ 模型条目。
+ * 1. 先做完整别名精确匹配；2. 再按注册表顺序做包含匹配；
+ * 3. 未传、格式异常或未知机型一律回退 A1。
  */
 export function resolveModelEntry(printerModel) {
-  const raw =
-    typeof printerModel === "string"
-      ? printerModel.toLowerCase().replace(/[\s_-]+/g, "")
-      : "";
-  if (raw) {
-    for (const entry of Object.values(MODEL_REGISTRY)) {
-      if (raw.includes(entry.id)) return entry;
-    }
-  }
+  const raw = normalizeModelName(printerModel);
+  if (!raw) return MODEL_REGISTRY[DEFAULT_MODEL_ID];
+
+  const entries = Object.values(MODEL_REGISTRY);
+  const namesOf = (entry) => [entry.id, ...(entry.aliases ?? [])].map(normalizeModelName);
+
+  const exact = entries.find((entry) => namesOf(entry).includes(raw));
+  if (exact) return exact;
+
+  const partial = entries.find((entry) => namesOf(entry).some((name) => name && raw.includes(name)));
+  if (partial) return partial;
+
   return MODEL_REGISTRY[DEFAULT_MODEL_ID];
 }

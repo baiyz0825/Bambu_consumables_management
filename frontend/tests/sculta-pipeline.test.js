@@ -76,6 +76,9 @@ describe("T5-1 Sculta 资产管线", () => {
   it("GLB 产物存在（a1-sculta / ams-lite-sculta）", () => {
     expect(existsSync(path.join(MODELS_DIR, "a1-sculta.glb"))).toBe(true);
     expect(existsSync(path.join(MODELS_DIR, "ams-lite-sculta.glb"))).toBe(true);
+    expect(existsSync(path.join(MODELS_DIR, "a1-mini-sculta.glb"))).toBe(true);
+    expect(existsSync(path.join(MODELS_DIR, "p1s-sculta.glb"))).toBe(true);
+    expect(existsSync(path.join(MODELS_DIR, "x1c-sculta.glb"))).toBe(true);
   });
 
   it("两个 GLB 都是合法 glTF 2.0 且含有效网格数据", () => {
@@ -152,6 +155,35 @@ describe("T5-1 Sculta 资产管线", () => {
     expect(buf.length).toBeLessThan(2 * 1024 * 1024); // 单产物 <2MB 才入库
   });
 
+  it("多机型变体 GLB 根节点锚点齐全，床板尺寸匹配对应构建体积", () => {
+    const variants = [
+      ["a1-mini-sculta.glb", 180],
+      ["p1s-sculta.glb", 256],
+      ["x1c-sculta.glb", 256]
+    ];
+    for (const [file, buildVolume] of variants) {
+      const { json } = parseGlb(path.join(MODELS_DIR, file));
+      const roots = glbNodes(json).filter((n) => n.depth === 0).map((n) => n.name);
+      const anchors = new Set(roots.map((name) => classifyAnchorName(name)).filter(Boolean));
+      for (const key of ["toolhead", "gantry", "bed", "screen"]) {
+        expect(anchors.has(key), `${file} 缺少锚点 ${key}`).toBe(true);
+      }
+      expect(roots).toContain("body");
+
+      let bedNode =
+        json.nodes.find((n) => n.name === "heatbed") ??
+        json.nodes.find((n) => n.name === "bed");
+      while (bedNode && bedNode.mesh == null && bedNode.children?.length) {
+        bedNode = json.nodes[bedNode.children[bedNode.children.length - 1]];
+      }
+      expect(bedNode?.mesh).not.toBeNull();
+      const prim = json.meshes[bedNode.mesh].primitives[0];
+      const pos = json.accessors[prim.attributes.POSITION];
+      // Sculta 导出 GLB 时 mm → m，床板 x 跨度应等于构建体积。
+      expect(pos.max[0] - pos.min[0]).toBeCloseTo(buildVolume / 1000, 2);
+    }
+  });
+
   it("管线可复现：脚本、构建器、版本锁定与文档齐备", () => {
     for (const file of [
       "build.mjs",
@@ -159,7 +191,10 @@ describe("T5-1 Sculta 资产管线", () => {
       "package-lock.json",
       "README.md",
       "scripts/a1-sculta.pipe",
-      "scripts/ams-lite-sculta.pipe"
+      "scripts/ams-lite-sculta.pipe",
+      "scripts/a1-mini-sculta.pipe",
+      "scripts/p1s-sculta.pipe",
+      "scripts/x1c-sculta.pipe"
     ]) {
       expect(existsSync(path.join(TOOLS_DIR, file)), `tools/sculta/${file} 应存在`).toBe(true);
     }

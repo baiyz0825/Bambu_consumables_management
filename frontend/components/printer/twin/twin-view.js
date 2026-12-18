@@ -30,8 +30,10 @@ import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-
 import { A1Model } from "./a1-model";
 import { A1GlbModel } from "./a1-glb-model";
 import { AmsLiteModel } from "./ams-lite-model";
+import { AmsUnitModel } from "./ams-unit-model";
+import { FallbackPrinterModel } from "./fallback-printer-model";
 import { ModelBoundary } from "./model-boundary";
-import { resolveModelEntry } from "./model-manifest";
+import { A1_GEOMETRY, resolveModelEntry } from "./model-manifest";
 import { PrintedObject } from "./printed-object";
 import { anchorFromObject, cardForAnchor, clampCardPosition, CARD_SIZE } from "./picking";
 import { TwinInfoCard } from "./info-card";
@@ -46,9 +48,30 @@ const MODEL_IMPLEMENTATIONS = {
   a1: {
     GlbModel: A1GlbModel,
     ProceduralModel: A1Model,
-    // GLB 只有打印本体：AMS Lite 用参数化几何补齐
     AccessoryModel: AmsLiteModel
+  },
+  a1mini: {
+    GlbModel: A1GlbModel,
+    ProceduralModel: FallbackPrinterModel,
+    AccessoryModel: AmsLiteModel
+  },
+  p1: {
+    GlbModel: A1GlbModel,
+    ProceduralModel: FallbackPrinterModel,
+    AccessoryModel: AmsUnitModel
+  },
+  x1: {
+    GlbModel: A1GlbModel,
+    ProceduralModel: FallbackPrinterModel,
+    AccessoryModel: AmsUnitModel
   }
+};
+
+/** 未来新增 registry 条目但尚未显式绑定实现时的安全兜底。 */
+const DEFAULT_MODEL_IMPLEMENTATION = {
+  GlbModel: A1GlbModel,
+  ProceduralModel: FallbackPrinterModel,
+  AccessoryModel: AmsLiteModel
 };
 
 /**
@@ -71,7 +94,7 @@ function SyncOnState({ state, active }) {
  * WebGL 探测失败连 Canvas 都不能创建，是更早的一层，此时以纯 SVG
  * 示意图 + 文字状态兜底，保证设备详情页不白屏。
  */
-function StaticTwinFallback({ state, geometryReady }) {
+function StaticTwinFallback({ state, geometryReady, modelLabel = null }) {
   // 阶段文案与实时面板一致：语义 stage 优先，退回 gcode_state 中文
   const stageLabel = formatStage(state?.stage) ?? formatGcodeState(state?.gcode_state) ?? "未知";
   const progress = toNumber(state?.progress);
@@ -99,7 +122,7 @@ function StaticTwinFallback({ state, geometryReady }) {
         当前环境不支持 WebGL（3D 已停用），以上为静态示意；其余实时数据不受影响。
       </div>
       <div className="absolute right-3 top-2 rounded-full bg-slate-900/5 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-900/10 dark:bg-white/10 dark:text-white/70 dark:ring-white/10">
-        静态示意{geometryReady ? " · 真实打印件" : " · 打印件示意"}
+        {modelLabel ? `${modelLabel} · ` : ""}静态示意{geometryReady ? " · 真实打印件" : " · 打印件示意"}
       </div>
     </div>
   );
@@ -132,7 +155,9 @@ export function TwinView({
   onRefresh = null
 }) {
   const entry = resolveModelEntry(printerModel);
-  const impl = MODEL_IMPLEMENTATIONS[entry.id] ?? MODEL_IMPLEMENTATIONS.a1;
+  const impl = MODEL_IMPLEMENTATIONS[entry.id] ?? DEFAULT_MODEL_IMPLEMENTATION;
+  const modelGeometry = entry.geometry;
+  const viewScale = modelGeometry.printerHeightMM / A1_GEOMETRY.printerHeightMM;
 
   // 归一化状态快照：模型驱动与信息卡共用（不新增请求）
   const tw = useTwinState(state);
@@ -161,6 +186,7 @@ export function TwinView({
 
   useEffect(() => {
     let cancelled = false;
+    setMode("checking");
     fetch(entry.glbPath, { method: "HEAD" })
       .then((res) => {
         if (!cancelled) setMode(res.ok ? "glb" : "procedural");
@@ -273,7 +299,13 @@ export function TwinView({
 
   // WebGL 探测完成且不可用 → 整卡静态降级（hook 已全部执行完，可安全提前返回）
   if (webgl === false) {
-    return <StaticTwinFallback state={state} geometryReady={geometryReady} />;
+    return (
+      <StaticTwinFallback
+        state={state}
+        geometryReady={geometryReady}
+        modelLabel={entry.label}
+      />
+    );
   }
 
   return (
@@ -287,7 +319,13 @@ export function TwinView({
       }
     >
       <Canvas
-        camera={{ position: [820, 560, 960], fov: 30, near: 1, far: 8000 }}
+        key={entry.id}
+        camera={{
+          position: [820 * viewScale, 560 * viewScale, 960 * viewScale],
+          fov: 30,
+          near: 1,
+          far: 8000
+        }}
         dpr={[1, 2]}
         frameloop={renderActive ? "always" : "demand"}
         gl={{ antialias: true, alpha: true }}
@@ -333,6 +371,8 @@ export function TwinView({
                   hidePart={geometryReady}
                   plateChangeActive={plateChangeActive}
                   selectedAnchor={pick?.anchor ?? null}
+                  modelEntry={entry}
+                  hideAms
                 />
               }
               onError={() => setMode("procedural")}
@@ -344,8 +384,8 @@ export function TwinView({
                   hidePart={geometryReady}
                   plateChangeActive={plateChangeActive}
                   selectedAnchor={pick?.anchor ?? null}
+                  modelEntry={entry}
                 />
-                {AccessoryModel ? <AccessoryModel state={state} selectedAnchor={pick?.anchor ?? null} /> : null}
               </Suspense>
             </ModelBoundary>
           ) : (
@@ -355,26 +395,42 @@ export function TwinView({
               hidePart={geometryReady}
               plateChangeActive={plateChangeActive}
               selectedAnchor={pick?.anchor ?? null}
+              modelEntry={entry}
+              hideAms
             />
           )}
+          {AccessoryModel ? (
+            <AccessoryModel
+              state={state}
+              selectedAnchor={pick?.anchor ?? null}
+              modelEntry={entry}
+            />
+          ) : null}
         </group>
 
-        {geometryReady ? <PrintedObject geometry={geometry} layerIndex={layerIndex} state={state} /> : null}
+        {geometryReady ? (
+          <PrintedObject
+            geometry={geometry}
+            layerIndex={layerIndex}
+            state={state}
+            modelGeometry={modelGeometry}
+          />
+        ) : null}
 
         <ContactShadows
-          position={[0, -85, 0]}
+          position={[0, -85 * viewScale, 0]}
           opacity={0.45}
-          scale={2000}
+          scale={2000 * viewScale}
           blur={2.6}
           far={520}
           resolution={512}
         />
         <OrbitControls
           enablePan
-          minDistance={380}
-          maxDistance={2400}
+          minDistance={380 * viewScale}
+          maxDistance={2400 * viewScale}
           maxPolarAngle={Math.PI / 2.05}
-          target={[0, 215, 0]}
+          target={[0, 215 * viewScale, 0]}
         />
       </Canvas>
 
@@ -426,7 +482,7 @@ export function TwinView({
         </div>
       ) : null}
       <div className="pointer-events-none absolute right-3 top-2 rounded-full bg-slate-900/5 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-900/10 dark:bg-white/10 dark:text-white/70 dark:ring-white/10">
-        {usingGlb ? "真实模型 (GLB)" : "参数化模型"}
+        {entry.label} · {usingGlb ? "真实模型 (GLB)" : "参数化模型"}
         {geometryReady
           ? " · 真实打印件"
           : geometryPending

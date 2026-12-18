@@ -39,11 +39,12 @@ const COIL_POSITIONS = [
   [100, 118]
 ];
 
-export function AmsLiteModel({ state, selectedAnchor = null }) {
+export function AmsLiteModel({ state, selectedAnchor = null, modelEntry = null }) {
   const coilRefs = useRef([]);
   // 上一帧被选中高亮涂过的材质（T3-6a）：取消选中后由下一帧 coilStates 复位
   const selPaintedRef = useRef(new Set());
   const tw = useTwinState(state);
+  const placement = modelEntry?.ams ?? { position: [420, 0, -70], scale: 0.82 };
 
   useFrame((_, delta) => {
     // 减少动效（T3-5）：t 恒为 0 → 换料 / 故障脉冲冻结在静态相位
@@ -77,7 +78,7 @@ export function AmsLiteModel({ state, selectedAnchor = null }) {
   });
 
   return (
-    <group position={[420, 0, -70]} scale={0.82} userData={{ anchor: "ams" }}>
+    <group position={placement.position} scale={placement.scale} userData={{ anchor: "ams" }}>
       {/* 支架立柱：放在料盘靠机器一侧，避免遮挡盘面 */}
       {[-1, 1].map((side) => (
         <mesh key={`ams-post-${side}`} position={[-70, 172, side * 166]} castShadow>

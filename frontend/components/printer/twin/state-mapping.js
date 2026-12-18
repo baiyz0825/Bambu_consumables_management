@@ -14,8 +14,8 @@
  * - 归一化快照 `tw`（见 `use-twin-state.js` 的 `useTwinState`）：
  *   用于每帧调用的 `printPose` / `coilStates`，避免每帧重复解析。
  *
- * 几何常量来自 `model-manifest.js`（当前消费 A1_GEOMETRY；
- * 新机型几何不同时应把 geometry 作为参数传入而非在此硬编码）。
+ * 几何常量默认回退 `A1_GEOMETRY`；调用方通过 `geometry` 参数传入当前机型条目，
+ * 使 A1 / A1 mini / P1 / X1 共享同一套位姿公式。
  */
 
 import * as THREE from "three";
@@ -191,11 +191,14 @@ let sweepU = 0;
  *   否则按 progress 百分比推算 Z），XY 静止在待机位——不再做无依据的正弦晃动；
  * - 无进度：整体待机位静止。
  *
+ * `options.geometry` 为机型几何块（默认 A1）；不同机型的床中心、行程与待机位
+ * 全部从该对象读取，不在公式里硬编码。
+ *
  * 返回 `{ fromIndex, running, layerZ, toolX, bedY, partH }`；
  * 坐标换算：toolX = 盘面 x - 床中心，bedY = -(盘面 y - 床中心)（three.z = -打印 Y）。
  */
 export function printPose(tw, layerIndex, timeS, options = {}) {
-  const G = A1_GEOMETRY;
+  const G = options.geometry ?? A1_GEOMETRY;
   const S = G.standbyPose;
   const rows = Array.isArray(layerIndex?.layers) ? layerIndex.layers : [];
   const plateChange = Boolean(options.plateChange);

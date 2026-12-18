@@ -99,7 +99,12 @@ function buildResources(geometry) {
  * 真实打印件。全部资源就绪时渲染网格；无数据返回 null（由 TwinView
  * 决定回退方块的显示与「示意」标注）。
  */
-export function PrintedObject({ geometry, layerIndex = null, state = null }) {
+export function PrintedObject({
+  geometry,
+  layerIndex = null,
+  state = null,
+  modelGeometry = A1_GEOMETRY
+}) {
   const tw = useTwinState(state);
   const gl = useThree((s) => s.gl);
   const clipRef = useRef(new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6));
@@ -189,7 +194,7 @@ export function PrintedObject({ geometry, layerIndex = null, state = null }) {
   if (resources.length === 0) return null;
 
   return (
-    <group position={[-A1_GEOMETRY.bedCenter, 0, A1_GEOMETRY.bedCenter]}>
+    <group position={[-modelGeometry.bedCenter, 0, modelGeometry.bedCenter]}>
       <group rotation={[-Math.PI / 2, 0, 0]}>
         {resources.map(({ buffer, material, matrix }, i) => (
           <mesh

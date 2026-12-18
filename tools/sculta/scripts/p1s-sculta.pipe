@@ -1,0 +1,43 @@
+# T5-2b: Bambu Lab P1S 简化整机（示意级，可被 twin 按锚点驱动）。
+#
+# 结构按公开规格：封闭机箱 389×389×457mm、256³ 构建体积、正面开放可视。
+# 不是官方 CAD，仅保证尺寸/锚点契约与可复现 lint。
+
+units("mm")
+
+# —— 机身：底座 + 左右侧壁 + 顶盖 + 背板 ——
+body = union([
+    box(389, 389, 40) | move(0, 0, 20),
+    box(28, 389, 379) | move(-180.5, 0, 227.5),
+    box(28, 389, 379) | move(180.5, 0, 227.5),
+    box(389, 389, 42) | move(0, 0, 436),
+    box(337, 24, 381) | move(0, -182.5, 228.5)
+]) | mat("p1s_body", color=(0.30, 0.32, 0.36), metallic=0.22, roughness=0.52)
+body = body | group("body") | pivot("base")
+
+# —— 热床：256×256 PEI 板；拖板底 z=40 与底座顶面相接 ——
+bed = box(256, 256, 8)
+    | add(box(110, 170, 28), at=(0, -20, -18))
+    | mat("p1s_bed", color=(0.10, 0.10, 0.11), roughness=0.72)
+    | group("bed/heatbed") | pivot("base")
+bed = bed | move(0, 0, 72)
+
+# —— 龙门横梁：两端与侧壁内面 x=±166.5 相接 ——
+gantry = box(333, 40, 42)
+    | mat("p1s_gantry", color=(0.42, 0.44, 0.48), metallic=0.34, roughness=0.48)
+    | group("gantry") | pivot("base")
+gantry = gantry | move(0, -140, 320)
+
+# —— 喷头：后侧贴横梁前面 y=-120 ——
+toolhead = box(70, 58, 100)
+    | add(cyl(8, 90, segs=24), at=(0, 0, -75))
+    | mat("p1s_toolhead", color=(0.15, 0.16, 0.18), metallic=0.26, roughness=0.52)
+    | group("toolhead") | pivot("base")
+toolhead = toolhead | move(0, -91, 270)
+
+# —— 前右屏幕：支撑柱底 z=40 与底座顶面相接，且不碰侧壁 ——
+screen = box(60, 10, 45)
+    | add(box(12, 12, 24), at=(0, 6, -34.5))
+    | mat("p1s_screen", color=(0.07, 0.08, 0.10), roughness=0.35)
+    | group("screen") | pivot("base")
+screen = screen | move(132, 178, 86.5)

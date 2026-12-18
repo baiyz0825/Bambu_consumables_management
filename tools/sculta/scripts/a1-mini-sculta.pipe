@@ -1,0 +1,40 @@
+# T5-2b: Bambu Lab A1 mini 简化整机（示意级，可被 twin 按锚点驱动）。
+#
+# 结构按公开规格的识别特征建模：单立柱悬臂、180³ 构建体积、
+# 整机约 335×300×365mm。不是官方 CAD，仅保证锚点与尺寸契约。
+
+units("mm")
+
+# —— 机身：底座 + 右后单立柱 ——
+_base = box(335, 300, 44) | move(0, 0, 22)
+body = _base
+    | add(box(38, 50, 323), at=(132, -105, 203.5))
+    | mat("a1_mini_body", color=(0.78, 0.80, 0.83), metallic=0.18, roughness=0.55)
+    | group("body") | pivot("base")
+
+# —— 热床：180×180 PEI 板 + Y 拖板（拖板底与底座顶 z=44 相接）——
+bed = box(180, 180, 8)
+    | add(box(90, 150, 26), at=(0, -20, -17))
+    | mat("a1_mini_bed", color=(0.09, 0.10, 0.11), roughness=0.72)
+    | group("bed/heatbed") | pivot("base")
+bed = bed | move(0, 0, 74)
+
+# —— 龙门悬臂：右端与立柱内侧 x=113 相接 ——
+gantry = box(269, 40, 42)
+    | mat("a1_mini_gantry", color=(0.36, 0.39, 0.44), metallic=0.35, roughness=0.48)
+    | group("gantry") | pivot("base")
+gantry = gantry | move(-21.5, -105, 315)
+
+# —— 喷头：后侧贴悬臂前面 y=-85，喷嘴向下伸入打印区 ——
+toolhead = box(64, 58, 100)
+    | add(cyl(8, 90, segs=24), at=(0, 0, -75))
+    | mat("a1_mini_toolhead", color=(0.14, 0.15, 0.17), metallic=0.25, roughness=0.55)
+    | group("toolhead") | pivot("base")
+toolhead = toolhead | move(-20, -56, 270)
+
+# —— 屏幕：支撑柱底 z=44 与底座顶面接触 ——
+screen = box(60, 10, 45)
+    | add(box(12, 12, 24), at=(0, 6, -34.5))
+    | mat("a1_mini_screen", color=(0.07, 0.08, 0.10), roughness=0.35)
+    | group("screen") | pivot("base")
+screen = screen | move(125, 135, 90.5)

@@ -20,6 +20,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { LayerTimeline, resolvePlateChange } from "./twin/timeline";
+import { resolveModelEntry } from "./twin/model-manifest";
 const TwinView = dynamic(() => import("./twin/twin-view").then((m) => m.TwinView), {
   ssr: false,
   loading: () => (
@@ -164,6 +165,7 @@ export function DetailRealtimePanel({
   // v2 的 plate_changes 能给出「盘 n → n+1」，旧结构只能报「换盘中」
   const plateChange = resolvePlateChange(layerIndex, layerNum);
   const plateChangeActive = Boolean(plateChange?.active);
+  const modelEntry = resolveModelEntry(printerModel);
 
   return (
     <div className="space-y-4">
@@ -172,7 +174,7 @@ export function DetailRealtimePanel({
         <CardHeader className="pb-3">
           <CardTitle className="text-base">数字孪生</CardTitle>
           <CardDescription>
-            按 A1 真实规格建模：喷嘴/热床随温度变色，打印件随层数生长，风扇转速、腔灯与 4 个料卷实时联动。
+            {modelEntry.label} 模型：喷嘴/热床随温度变色，打印件随层数生长，风扇转速、腔灯与 4 个料卷实时联动。
           </CardDescription>
         </CardHeader>
         <CardContent>
