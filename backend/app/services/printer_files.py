@@ -517,6 +517,38 @@ class PrinterFilesClient:
         except (TypeError, ValueError):
             return None
 
+    def stat_file(self, path: str) -> dict[str, Any]:
+        """查询远程文件元数据（``SIZE`` + ``MDTM``，缺项回退目录列表）。
+
+        返回 ``{"path", "size", "mtime"}``；服务器不支持某字段时对应值为
+        ``None``，不抛异常，由调用方决定是否需要强制下载（T7-2 幂等判定用）。
+        """
+        rel = normalize_rel_path(path)
+        ftp = self._require_ftp()
+        size: int | None = None
+        mtime: float | None = None
+        try:
+            size = int(ftp.size(rel))
+        except Exception:  # noqa: BLE001 - SIZE 不支持/目标不存在，交由后续下载报错
+            size = None
+        try:
+            mtime = _parse_mdtm_response(ftp.mdtm(rel))
+        except Exception:  # noqa: BLE001 - MDTM 不支持时用 MLSD/NLST 兜底
+            mtime = None
+        if size is None or mtime is None:
+            parent, _, name = rel.rpartition("/")
+            try:
+                entries = self.list_dir(parent)
+            except PrinterFilesError:
+                entries = []
+            match = next((item for item in entries if item.get("name") == name), None)
+            if isinstance(match, dict):
+                if size is None and isinstance(match.get("size"), int):
+                    size = int(match["size"])
+                if mtime is None and isinstance(match.get("mtime"), (int, float)):
+                    mtime = float(match["mtime"])
+        return {"path": rel, "size": size, "mtime": mtime}
+
     # -- 删除 ---------------------------------------------------------------
 
     def delete(self, path: str) -> None:

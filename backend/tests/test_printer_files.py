@@ -36,6 +36,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -46,6 +47,7 @@ from app.core.config import settings
 from app.core.crypto import encrypt_str
 from app.db import models  # noqa: F401  注册模型到 Base.metadata
 from app.db.base import Base
+from app.db.models.merged_artifact import MergedArtifact
 from app.db.models.printer import Printer
 from app.services import confirm_token as ct
 from app.services import printer_files as pf
@@ -291,6 +293,40 @@ class TestHelpers:
         assert pf.ftps_allow_insecure_tls() is False
         monkeypatch.setenv("FTPS_ALLOW_INSECURE_TLS", "1")
         assert pf.ftps_allow_insecure_tls() is True
+
+    def test_stat_file_uses_size_and_mdtm(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake = FakeFTPS()
+        fake.files["job.3mf"] = b"hello"
+        fake.listing["cache"] = [("job.3mf", 5, "20260102030405", "file")]
+        monkeypatch.setattr(pf, "_new_ftp_tls", lambda context, timeout: fake)
+        printer = make_service_printer()
+
+        with pf.PrinterFilesClient(printer) as client:
+            stat = client.stat_file("cache/job.3mf")
+
+        assert stat["path"] == "cache/job.3mf"
+        assert stat["size"] == 5
+        assert stat["mtime"] is not None
+
+    def test_stat_file_falls_back_to_listing_when_mdtm_unsupported(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = FakeFTPS()
+        fake.files["job.3mf"] = b"hello"
+        fake.listing["cache"] = [("job.3mf", 5, "20260102030405", "file")]
+
+        def _no_mdtm(name: str) -> str:
+            raise ftplib.error_perm("500 MDTM not implemented")
+
+        fake.mdtm = _no_mdtm  # type: ignore[method-assign]
+        monkeypatch.setattr(pf, "_new_ftp_tls", lambda context, timeout: fake)
+        printer = make_service_printer()
+
+        with pf.PrinterFilesClient(printer) as client:
+            stat = client.stat_file("cache/job.3mf")
+
+        assert stat["size"] == 5
+        assert stat["mtime"] is not None
 
 
 # ---------------------------------------------------------------------------
@@ -872,6 +908,23 @@ def _fake_factory_for(
     return factory
 
 
+def _stateful_ftp(state: dict[str, Any]) -> Any:
+    """可跨多次连接共享文件/清单状态，并统计 RETR 次数的假客户端工厂。"""
+
+    class CountingFake(FakeFTPS):
+        def retrbinary(self, cmd: str, callback: Any, blocksize: int = 8192) -> None:
+            state["downloads"] = int(state.get("downloads", 0)) + 1
+            super().retrbinary(cmd, callback, blocksize)
+
+    def factory(context: Any, timeout: Any) -> FakeFTPS:
+        fake = CountingFake(context=context, timeout=timeout)
+        fake.files = dict(state["files"])
+        fake.listing = {"cache": list(state.get("listing") or [])}
+        return fake
+
+    return factory
+
+
 def _run_with_db(scenario: Any) -> Any:
     async def runner() -> Any:
         engine = create_async_engine(
@@ -957,6 +1010,264 @@ class TestFromPrinter:
         assert result["printer_path"] == "cache/specific.3mf"
         assert result["layer_count"] == 3
         assert (upload_dir / result["file_name"]).read_bytes() == data
+
+    def test_repeated_same_printer_path_reuses_without_redownload(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        upload_dir = _prepare_pm_dirs(monkeypatch, tmp_path)
+        data = _zip_3mf_bytes(source_3mf_members(layer_count=3))
+        state: dict[str, Any] = {
+            "files": {"job.3mf": data},
+            "listing": [("job.3mf", len(data), "20260101010101", "file")],
+            "downloads": 0,
+        }
+        monkeypatch.setattr(pf, "_new_ftp_tls", _stateful_ftp(state))
+
+        async def scenario(session: AsyncSession) -> dict:
+            printer = Printer(
+                ip="192.168.1.50",
+                serial="SERIAL-T42",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            session.add(printer)
+            await session.commit()
+            first = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            second = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            artifacts = (await session.execute(select(MergedArtifact))).scalars().all()
+            return {"first": first, "second": second, "count": len(artifacts)}
+
+        result = _run_with_db(scenario)
+        assert result["first"]["reused"] is False
+        assert result["second"]["reused"] is True
+        assert result["second"]["id"] == result["first"]["id"]
+        assert result["second"]["file_name"] == result["first"]["file_name"]
+        assert result["second"]["layer_count"] == 3
+        assert result["count"] == 1
+        assert state["downloads"] == 1
+        assert (upload_dir / result["first"]["file_name"]).read_bytes() == data
+
+    def test_changed_content_overwrites_same_artifact(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        upload_dir = _prepare_pm_dirs(monkeypatch, tmp_path)
+        data1 = _zip_3mf_bytes(source_3mf_members(layer_count=3))
+        data2 = _zip_3mf_bytes(source_3mf_members(layer_count=2))
+        state: dict[str, Any] = {
+            "files": {"job.3mf": data1},
+            "listing": [("job.3mf", len(data1), "20260101010101", "file")],
+            "downloads": 0,
+        }
+        monkeypatch.setattr(pf, "_new_ftp_tls", _stateful_ftp(state))
+
+        async def scenario(session: AsyncSession) -> dict:
+            printer = Printer(
+                ip="192.168.1.50",
+                serial="SERIAL-T42",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            session.add(printer)
+            await session.commit()
+            first = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            state["files"]["job.3mf"] = data2
+            state["listing"] = [("job.3mf", len(data2), "20260102000000", "file")]
+            second = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            artifacts = (await session.execute(select(MergedArtifact))).scalars().all()
+            return {"first": first, "second": second, "count": len(artifacts)}
+
+        result = _run_with_db(scenario)
+        assert result["first"]["reused"] is False
+        assert result["second"]["reused"] is False
+        assert result["second"]["id"] == result["first"]["id"]
+        assert result["second"]["layer_count"] == 2
+        assert result["count"] == 1
+        assert state["downloads"] == 2
+        assert (upload_dir / result["second"]["file_name"]).read_bytes() == data2
+        assert result["second"]["md5"] != result["first"]["md5"]
+
+    def test_same_size_new_mtime_redownloads(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _prepare_pm_dirs(monkeypatch, tmp_path)
+        data = _zip_3mf_bytes(source_3mf_members(layer_count=3))
+        state: dict[str, Any] = {
+            "files": {"job.3mf": data},
+            "listing": [("job.3mf", len(data), "20260101010101", "file")],
+            "downloads": 0,
+        }
+        monkeypatch.setattr(pf, "_new_ftp_tls", _stateful_ftp(state))
+
+        async def scenario(session: AsyncSession) -> dict:
+            printer = Printer(
+                ip="192.168.1.50",
+                serial="SERIAL-T42",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            session.add(printer)
+            await session.commit()
+            first = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            state["listing"] = [("job.3mf", len(data), "20260102000000", "file")]
+            second = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            return {"first": first, "second": second}
+
+        result = _run_with_db(scenario)
+        assert result["first"]["reused"] is False
+        assert result["second"]["reused"] is False
+        assert result["second"]["id"] == result["first"]["id"]
+        assert state["downloads"] == 2
+
+    def test_missing_local_file_forces_redownload(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        upload_dir = _prepare_pm_dirs(monkeypatch, tmp_path)
+        data = _zip_3mf_bytes(source_3mf_members(layer_count=3))
+        state: dict[str, Any] = {
+            "files": {"job.3mf": data},
+            "listing": [("job.3mf", len(data), "20260101010101", "file")],
+            "downloads": 0,
+        }
+        monkeypatch.setattr(pf, "_new_ftp_tls", _stateful_ftp(state))
+
+        async def scenario(session: AsyncSession) -> dict:
+            printer = Printer(
+                ip="192.168.1.50",
+                serial="SERIAL-T42",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            session.add(printer)
+            await session.commit()
+            first = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            (upload_dir / first["file_name"]).unlink()
+            second = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            return {"first": first, "second": second}
+
+        result = _run_with_db(scenario)
+        assert result["second"]["reused"] is False
+        assert result["second"]["id"] == result["first"]["id"]
+        assert state["downloads"] == 2
+        assert (upload_dir / result["second"]["file_name"]).read_bytes() == data
+
+    def test_corrupt_replacement_keeps_previous_artifact_and_file(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        upload_dir = _prepare_pm_dirs(monkeypatch, tmp_path)
+        data = _zip_3mf_bytes(source_3mf_members(layer_count=3))
+        state: dict[str, Any] = {
+            "files": {"job.3mf": data},
+            "listing": [("job.3mf", len(data), "20260101010101", "file")],
+            "downloads": 0,
+        }
+        monkeypatch.setattr(pf, "_new_ftp_tls", _stateful_ftp(state))
+
+        async def scenario(session: AsyncSession) -> dict:
+            printer = Printer(
+                ip="192.168.1.50",
+                serial="SERIAL-T42",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            session.add(printer)
+            await session.commit()
+            first = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=printer.id, path="cache/job.3mf"),
+                db=session,
+            )
+            state["files"]["job.3mf"] = b"not a zip"
+            state["listing"] = [("job.3mf", 9, "20260102000000", "file")]
+            status = None
+            try:
+                await plate_merger_router.register_from_printer(
+                    plate_merger_router.FromPrinterIn(
+                        printer_id=printer.id, path="cache/job.3mf"
+                    ),
+                    db=session,
+                )
+            except HTTPException as exc:
+                status = exc.status_code
+            artifact = (
+                await session.execute(select(MergedArtifact))
+            ).scalars().one()
+            return {
+                "first": first,
+                "status": status,
+                "md5": artifact.md5,
+                "options": artifact.options_json,
+            }
+
+        result = _run_with_db(scenario)
+        assert result["status"] == 422
+        assert state["downloads"] == 2
+        assert result["md5"] == result["first"]["md5"]
+        assert result["options"]["layer_count"] == 3
+        files = [p for p in upload_dir.iterdir() if p.is_file()]
+        assert len(files) == 1
+        assert files[0].name == result["first"]["file_name"]
+        assert files[0].read_bytes() == data
+
+    def test_different_printers_same_path_do_not_collide(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _prepare_pm_dirs(monkeypatch, tmp_path)
+        data = _zip_3mf_bytes(source_3mf_members(layer_count=3))
+        state: dict[str, Any] = {
+            "files": {"job.3mf": data},
+            "listing": [("job.3mf", len(data), "20260101010101", "file")],
+            "downloads": 0,
+        }
+        monkeypatch.setattr(pf, "_new_ftp_tls", _stateful_ftp(state))
+
+        async def scenario(session: AsyncSession) -> dict:
+            p1 = Printer(
+                ip="192.168.1.50",
+                serial="SERIAL-1",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            p2 = Printer(
+                ip="192.168.1.51",
+                serial="SERIAL-2",
+                lan_access_code_enc=encrypt_str(settings.app_secret_key, ACCESS_CODE),
+            )
+            session.add_all([p1, p2])
+            await session.commit()
+            r1 = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=p1.id, path="cache/job.3mf"),
+                db=session,
+            )
+            r2 = await plate_merger_router.register_from_printer(
+                plate_merger_router.FromPrinterIn(printer_id=p2.id, path="cache/job.3mf"),
+                db=session,
+            )
+            count = len((await session.execute(select(MergedArtifact))).scalars().all())
+            return {"r1": r1, "r2": r2, "count": count}
+
+        result = _run_with_db(scenario)
+        assert result["r1"]["reused"] is False
+        assert result["r2"]["reused"] is False
+        assert result["r1"]["file_name"] != result["r2"]["file_name"]
+        assert result["count"] == 2
+        assert state["downloads"] == 2
 
     def test_corrupt_3mf_422_and_no_residue(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

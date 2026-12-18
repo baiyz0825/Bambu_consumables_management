@@ -21,6 +21,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -769,6 +770,7 @@ async def _persist_source_3mf(
     size: int,
     payload: dict,
     meta: dict,
+    extra_options: dict[str, Any] | None = None,
 ) -> MergedArtifact:
     """source_3mf 登记的落库部分（T2-5 与 T4-2 from-printer 共用）。
 
@@ -799,11 +801,14 @@ async def _persist_source_3mf(
             "weight_g": meta["total_weight_g"],
         }
     ]
-    artifact.options_json = {
+    options: dict[str, Any] = {
         "kind": KIND_SOURCE_3MF,
         # 登记时解析到的层数快照（产物管理页展示用，避免列表页现解析）
         "layer_count": payload.get("count") or 0,
     }
+    if extra_options:
+        options.update(extra_options)
+    artifact.options_json = options
     artifact.status = "draft"
     artifact.printer_id = None
     artifact.job_id = None
@@ -913,16 +918,71 @@ def _latest_cache_3mf(printer: Printer) -> str:
     return f"cache/{newest['name']}"
 
 
-def _download_printer_3mf(printer: Printer, rel: str, target: Path) -> int:
-    """FTPS 下载打印机上的 3MF 到目标文件（阻塞侧，含大小上限）。
+def _from_printer_file_name(printer_id: UUID, rel: str) -> str:
+    """同一 ``printer_id + printer_path`` 的稳定产物名（T7-2 幂等键）。"""
+    original = rel.rsplit("/", 1)[-1]
+    safe_name = re.sub(r"[^\w.\-]", "_", original)
+    digest = hashlib.sha256(f"{printer_id}:{rel}".encode("utf-8")).hexdigest()[:12]
+    return f"{digest}-{safe_name}"
 
-    :returns: 下载字节数。失败时由端点层清理 ``target``。
+
+def _printer_source_matches(
+    artifact: MergedArtifact,
+    *,
+    printer_id: UUID,
+    rel: str,
+    remote_stat: dict[str, Any],
+) -> bool:
+    """判断既有产物是否仍对应打印机上同一路径、同一版本的文件。"""
+    if not Path(artifact.file_path).is_file():
+        return False
+    options = artifact.options_json if isinstance(artifact.options_json, dict) else {}
+    source = options.get("source") if isinstance(options.get("source"), dict) else {}
+    if source.get("printer_id") != str(printer_id) or source.get("printer_path") != rel:
+        return False
+
+    stored_size = source.get("size")
+    remote_size = remote_stat.get("size")
+    if not isinstance(stored_size, int) or not isinstance(remote_size, int):
+        return False
+    if stored_size != remote_size:
+        return False
+
+    stored_mtime = source.get("mtime")
+    remote_mtime = remote_stat.get("mtime")
+    if remote_mtime is not None and stored_mtime is not None:
+        try:
+            return abs(float(stored_mtime) - float(remote_mtime)) < 1e-6
+        except (TypeError, ValueError):
+            return False
+    # 设备不支持 MDTM/MLSD 修改时间时，同路径 + 同大小作为 best-effort 幂等依据
+    return True
+
+
+def _download_printer_3mf(
+    printer: Printer,
+    rel: str,
+    target: Path,
+    existing: MergedArtifact | None = None,
+) -> tuple[int, dict[str, Any], bool]:
+    """FTPS 下载打印机上的 3MF 到临时文件（阻塞侧）。
+
+    同一连接里先取远端元数据；若 ``existing`` 对应同一路径且大小/修改时间
+    未变则直接复用并返回 ``(0, stat, True)``，不下载。
+
+    :returns: ``(下载字节数, 远端 stat, 是否复用)``；失败时由端点层清理
+        ``target``。
     """
     with pf.printer_file_lock(str(printer.id)):
         with pf.PrinterFilesClient(printer) as client:
+            remote_stat = client.stat_file(rel)
+            if existing is not None and _printer_source_matches(
+                existing, printer_id=printer.id, rel=rel, remote_stat=remote_stat
+            ):
+                return 0, remote_stat, True
             with target.open("wb") as handle:
                 client.download(rel, dest=handle)
-    return target.stat().st_size
+    return target.stat().st_size, remote_stat, False
 
 
 @router.post("/artifacts/from-printer")
@@ -958,33 +1018,65 @@ async def register_from_printer(
 
     original = rel.rsplit("/", 1)[-1]
     _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    safe_name = re.sub(r"[^\w.\-]", "_", original)
-    target = _UPLOAD_DIR / f"{uuid4().hex[:8]}-{safe_name}"
+    file_name = _from_printer_file_name(printer.id, rel)
+    target = _UPLOAD_DIR / file_name
+    existing = (
+        await db.execute(select(MergedArtifact).where(MergedArtifact.file_name == file_name))
+    ).scalar_one_or_none()
+    temp_target = _UPLOAD_DIR / f".{uuid4().hex}.tmp"
 
     # 下载（FTPS 失败 → 502/404/413，见 _map）；失败不留残留文件
     try:
-        size = await asyncio.to_thread(_download_printer_3mf, printer, rel, target)
+        size, remote_stat, reused = await asyncio.to_thread(
+            _download_printer_3mf, printer, rel, temp_target, existing
+        )
     except pf.PrinterFilesError as exc:
-        target.unlink(missing_ok=True)
+        temp_target.unlink(missing_ok=True)
         status = {"path": 400, "not_found": 404, "size": 413}.get(exc.reason, 502)
         raise HTTPException(status_code=status, detail=exc.message) from exc
     except Exception:  # noqa: BLE001 - 兜底清理
-        target.unlink(missing_ok=True)
+        temp_target.unlink(missing_ok=True)
         raise
+
+    if reused and existing is not None:
+        options = existing.options_json if isinstance(existing.options_json, dict) else {}
+        result = _source_3mf_response(
+            {"count": int(options.get("layer_count") or 0)}, existing
+        )
+        result["printer_path"] = rel
+        result["reused"] = True
+        return result
 
     # 解析失败（非 3MF / 损坏 / 无盘 G-code）→ 删除残留文件并返回 422
     try:
-        analyzed = await asyncio.to_thread(_analyze_source_3mf, target)
+        analyzed = await asyncio.to_thread(_analyze_source_3mf, temp_target)
     except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
-        target.unlink(missing_ok=True)
+        temp_target.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail=f"3MF 解析失败：{exc}") from exc
     payload_layers, meta = analyzed
+    temp_target.replace(target)
 
     artifact = await _persist_source_3mf(
-        db, target=target, original=original, size=size, payload=payload_layers, meta=meta
+        db,
+        target=target,
+        original=original,
+        size=size,
+        payload=payload_layers,
+        meta=meta,
+        extra_options={
+            "source": {
+                "type": "printer",
+                "printer_id": str(printer.id),
+                "printer_path": rel,
+                "size": int(size),
+                "mtime": remote_stat.get("mtime"),
+                "md5": meta["md5"],
+            }
+        },
     )
     result = _source_3mf_response(payload_layers, artifact)
     result["printer_path"] = rel
+    result["reused"] = False
     return result
 
 
