@@ -214,6 +214,53 @@ export function formatGcodeState(value) {
   return GCODE_STATE_LABELS[key] || key;
 }
 
+/**
+ * 语义阶段（collector `stage.py` 的保守枚举）→ 中文标签。
+ * 后端不引入未经真机校准的 mc_print_stage 数字映射表，
+ * 前端展示统一走这里的 `stage`（T1-2），原始码只作参考附注。
+ */
+export const STAGE_LABELS = {
+  idle: "待机",
+  prepare: "准备中",
+  heating: "加热中",
+  leveling: "调平中",
+  printing: "打印中",
+  paused: "已暂停",
+  finished: "已完成",
+  failed: "故障",
+  filament_change: "换料中",
+  unknown: "未知"
+};
+
+/** `stage` → 中文标签（缺失 / 未知值原样回显，不臆造）。 */
+export function formatStage(value) {
+  if (value === null || value === undefined) return null;
+  const key = String(value).trim();
+  if (!key) return null;
+  return STAGE_LABELS[key] || key;
+}
+
+/** `stage_source` 判定依据的字段名 → 人类可读（未知字段原样保留）。 */
+const STAGE_SOURCE_TOKENS = {
+  gcode_state: "gcode_state",
+  temper: "温度",
+  ams: "AMS 槽位",
+  home_flag: "归零标志",
+  print_error: "print_error",
+  hms: "HMS 故障",
+  none: "无数据"
+};
+
+export function describeStageSource(source) {
+  if (source === null || source === undefined) return null;
+  const raw = String(source).trim();
+  if (!raw) return null;
+  return raw
+    .split("+")
+    .map((token) => STAGE_SOURCE_TOKENS[token.trim()] || token.trim())
+    .join(" + ");
+}
+
 /** 状态徽标配色（沿用 ui/badge 的 variant）。 */
 export function gcodeStateVariant(value) {
   const key = String(value || "").trim().toUpperCase();
@@ -320,6 +367,9 @@ export function normalizeRemainPct(value) {
   if (n <= 100) return n;
   return null;
 }
+
+/** AMS 余量低警示阈值（百分比）：低于此值槽位卡标黄提示。 */
+export const AMS_LOW_REMAIN_PCT = 20;
 
 /** 槽位号文案：0-3 为 AMS，254/255 为外挂料盘，其余原样显示。 */
 export function formatTraySlot(value) {

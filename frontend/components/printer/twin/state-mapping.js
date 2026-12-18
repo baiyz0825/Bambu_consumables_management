@@ -36,6 +36,41 @@ export const HMS_MODULES = {
 
 const KNOWN_HMS_MODULES = [HMS_MODULES.motion, HMS_MODULES.mainboard, HMS_MODULES.ams];
 
+/**
+ * HMS 模块号 → GLB 锚点（`ANCHOR_KEYS`）映射（T3-5：GLB 按模块高亮）。
+ *
+ * - 03 运动控制 → 龙门 + 喷头（参数化模型同为立柱/横梁/喷头）；
+ * - 05 主板在底座内：GLB 锚点契约没有底座分类，落到屏幕（机身唯一内嵌电子件）；
+ * - 07 AMS → 料仓；
+ * - 不在映射表的模块（0C 视觉 / 18 / 未知）→ 整机脉冲（见 `resolveHmsAnchors`）。
+ * 参数化模型的按模块着色逻辑（a1-model）不走此表，保持原行为。
+ */
+export const HMS_MODULE_ANCHORS = {
+  [HMS_MODULES.motion]: ["gantry", "toolhead"],
+  [HMS_MODULES.mainboard]: ["screen"],
+  [HMS_MODULES.ams]: ["ams"]
+};
+
+/**
+ * HMS 故障 → GLB 高亮范围解析。
+ * @returns {{ anchors: Set<string>, wholeMachine: boolean }}
+ *          `wholeMachine` 为 true 时调用方对所有锚点（乃至整机）脉冲。
+ */
+export function resolveHmsAnchors(hms) {
+  const anchors = new Set();
+  let wholeMachine = false;
+  const modules = hms?.modules instanceof Set ? hms.modules : new Set();
+  modules.forEach((code) => {
+    const targets = HMS_MODULE_ANCHORS[code];
+    if (targets) {
+      targets.forEach((key) => anchors.add(key));
+    } else {
+      wholeMachine = true;
+    }
+  });
+  return { anchors, wholeMachine };
+}
+
 export function num(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;

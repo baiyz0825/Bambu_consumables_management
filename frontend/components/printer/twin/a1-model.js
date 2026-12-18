@@ -34,6 +34,7 @@ import {
   HMS_MODULES,
   printPose
 } from "./state-mapping";
+import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
 const BASE = { w: 385, h: 62, d: 410 };
@@ -92,7 +93,10 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const t = performance.now() / 1000;
+    // 减少动效（T3-5）：t 恒为 0 → 扫描 / 脉冲 / 换料高亮冻结在静态相位；
+    // 风扇不再旋转，位姿与温度色仍按最新状态同步
+    const reduced = prefersReducedMotion();
+    const t = reduced ? 0 : performance.now() / 1000;
 
     // —— 层进度 → 位姿（公共映射；换盘层时喷头示意移向 AMS 侧）——
     const pose = printPose(tw, layerIndex, t, { plateChange: plateChangeActive });
@@ -133,8 +137,8 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       bedMatRef.current.emissive.copy(bedHeat).multiplyScalar(0.1);
     }
 
-    // —— 风扇（公共映射 fanRatio）——
-    if (fanRef.current) {
+    // —— 风扇（公共映射 fanRatio）；减少动效时扇叶静止 ——
+    if (fanRef.current && !reduced) {
       fanRef.current.rotation.z += dt * tw.fanRatio * 26;
     }
 

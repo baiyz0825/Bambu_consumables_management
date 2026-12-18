@@ -120,9 +120,7 @@ const A1_ENTRY = {
   id: "a1",
   label: "Bambu Lab A1",
   glbPath: "/models/a1.glb",
-  geometry: A1_GEOMETRY,
-  /** GLB 缺少 AMS Lite：叠加参数化 AMS（merge_ams_model.py 合并后可关闭） */
-  needsAmsOverlay: true
+  geometry: A1_GEOMETRY
 };
 
 /** 机型注册表：id → 模型条目。`printer.model` 归一化后包含 id 即命中。 */

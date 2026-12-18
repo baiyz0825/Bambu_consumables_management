@@ -7,12 +7,15 @@ import {
   formatDateTime,
   formatGcodeState,
   gcodeStateVariant,
+  formatStage,
   formatTempPair,
   formatTraySlot,
+  describeStageSource,
   normalizeColorHex,
   normalizeRemainPct,
   speedLevelLabel,
-  toNumber
+  toNumber,
+  AMS_LOW_REMAIN_PCT
 } from "../../lib/printer-control-api";
 import { Badge } from "../ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
@@ -47,10 +50,10 @@ function Bar({ value, label, tone = "blue" }) {
   );
 }
 
-/** 指标小块：标签 + 主值 + 可选补充说明。 */
-function Metric({ label, value, hint, valueClassName = "" }) {
+/** 指标小块：标签 + 主值 + 可选补充说明（title 为悬浮提示）。 */
+function Metric({ label, value, hint, title, valueClassName = "" }) {
   return (
-    <div className="min-w-0 rounded-xl bg-[#f5f5f7] p-3 dark:bg-white/5">
+    <div className="min-w-0 rounded-xl bg-[#f5f5f7] p-3 dark:bg-white/5" title={title}>
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className={`mt-1 break-words text-sm font-medium ${valueClassName}`}>{value ?? "-"}</div>
       {hint ? <div className="mt-1 break-words text-xs text-muted-foreground">{hint}</div> : null}
@@ -130,9 +133,30 @@ export function DetailRealtimePanel({
   const trayTar = state?.tray_tar ?? null;
   const trays = Array.isArray(state?.ams_trays) ? state.ams_trays.filter((t) => t && typeof t === "object") : [];
 
+  // —— AMS 槽位（T3-5 增强）——
+  // 槽位按 id 收敛（0-3 之外的原样保留），缺失的槽位渲染「空槽/缺料」占位
+  const trayNowNum = toNumber(trayNow);
+  const trayTarNum = toNumber(trayTar);
+  const isAmsSlot = (n) => n !== null && Number.isInteger(n) && n >= 0 && n <= 3;
+  const trayMap = new Map();
+  trays.forEach((tray, idx) => {
+    const id = toNumber(tray?.id ?? idx);
+    if (id === null || trayMap.has(id)) return;
+    trayMap.set(id, tray);
+  });
+  const slotIds = Array.from(new Set([0, 1, 2, 3, ...trayMap.keys()])).sort((a, b) => a - b);
+  // 换料进行中：目标槽为合法 AMS 槽位且与当前槽不同（与 collector 阶段判定同口径）
+  const filamentChange = isAmsSlot(trayTarNum) && trayTarNum !== trayNowNum;
+
   const spdLvl = toNumber(state?.spd_lvl);
   const spdMag = toNumber(state?.spd_mag);
-  const stage = toNumber(state?.mc_print_stage);
+
+  // 语义阶段（T1-2）：collector 保守枚举，替代原始 mc_print_stage 数字。
+  // 原始码只作参考附注（stage_raw.mc_print_stage），不做前端映射表。
+  const stageLabel = formatStage(state?.stage);
+  const stageSource = describeStageSource(state?.stage_source);
+  const stageRawObj = state?.stage_raw && typeof state.stage_raw === "object" ? state.stage_raw : null;
+  const mcPrintStageRaw = toNumber(stageRawObj?.mc_print_stage);
 
   // 换盘状态（T3-4）：当前层落在 is_plate_change 层上时激活；
   // v2 的 plate_changes 能给出「盘 n → n+1」，旧结构只能报「换盘中」
@@ -188,7 +212,7 @@ export function DetailRealtimePanel({
           </p>
           {state?.hms?.length ? (
             <p className="mt-1 text-xs text-[#ff3b30]">
-              故障定位：底座=主板 · 立柱/横梁/热床=运动系统 · 料卷=AMS（未识别模块号时整机脉冲）
+              故障定位：主板=底座/屏幕 · 立柱/横梁/喷头=运动系统 · 料卷=AMS（未识别模块号时整机脉冲）
             </p>
           ) : null}
         </CardContent>
@@ -253,9 +277,18 @@ export function DetailRealtimePanel({
                   hint={spdMag === null ? null : `倍率 ${spdMag}`}
                 />
                 <Metric
-                  label="阶段码（mc_print_stage）"
-                  value={stage === null ? "-" : String(stage)}
-                  hint="后端暂无 78 态映射表，此处显示原始数字"
+                  label="打印阶段"
+                  value={stageLabel ?? "-"}
+                  title={
+                    stageSource
+                      ? `阶段判定依据：${stageSource}${mcPrintStageRaw !== null ? ` · 原始 mc_print_stage = ${mcPrintStageRaw}` : ""}`
+                      : undefined
+                  }
+                  hint={
+                    mcPrintStageRaw !== null
+                      ? `原始 mc_print_stage：${mcPrintStageRaw}（语义阶段由 collector 保守推断）`
+                      : "依据 gcode_state / 温度 / AMS / HMS 等协议字段保守推断，待真机校准"
+                  }
                 />
                 <Metric label="当前槽位" value={formatTraySlot(trayNow)} hint="AMS 换料来源" />
                 <Metric label="目标槽位" value={formatTraySlot(trayTar)} hint="换料目标" />
@@ -319,51 +352,131 @@ export function DetailRealtimePanel({
             <CardHeader>
               <CardTitle>AMS 槽位</CardTitle>
               <CardDescription>
-                颜色为固件 `RRGGBBAA`，此处转成 `#RRGGBB`；余量 ≤ 1 视为比例、≤ 100 视为百分比。
+                颜色为固件 `RRGGBBAA`，此处转成 `#RRGGBB`；余量 ≤ 1 视为比例、≤ 100 视为百分比；低于 {AMS_LOW_REMAIN_PCT}% 标黄提醒。
               </CardDescription>
             </CardHeader>
             <CardContent>
               {trays.length === 0 ? (
                 <p className="text-sm text-muted-foreground">设备未上报 AMS 槽位（可能未装 AMS 或为空槽）。</p>
               ) : (
-                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {trays.map((tray, idx) => {
-                    const trayId = tray?.id ?? idx;
-                    const colorHex = normalizeColorHex(tray?.color);
-                    const remainPct = normalizeRemainPct(tray?.remain);
-                    const isActive = trayNow !== null && Number(trayNow) === Number(trayId);
-                    return (
-                      <li
-                        key={`${trayId}-${idx}`}
-                        className={`min-w-0 rounded-xl border p-3 ${
-                          isActive
-                            ? "border-[#0071e3]/40 bg-[#0071e3]/[0.06] dark:border-[#0a84ff]/40 dark:bg-[#0a84ff]/10"
-                            : "border-black/[0.06] bg-white dark:border-white/10 dark:bg-white/5"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium">托盘 {trayId}</span>
-                          {isActive ? <Badge variant="info">使用中</Badge> : null}
-                        </div>
-                        <div className="mt-2 flex items-center gap-2">
-                          <span
-                            className="h-6 w-6 shrink-0 rounded border border-black/10 dark:border-white/20"
-                            style={{ backgroundColor: colorHex || "#cccccc" }}
-                            aria-label={`托盘 ${trayId} 颜色`}
-                            title={colorHex || String(tray?.color || "未知颜色")}
-                          />
-                          <span className="min-w-0 break-all text-xs text-muted-foreground">
-                            {colorHex || (tray?.color ? String(tray.color) : "未知颜色")}
-                          </span>
-                        </div>
-                        <div className="mt-2 text-sm">{tray?.type || "材质未知"}</div>
-                        <div className="mt-1 text-xs text-muted-foreground">
-                          余量：{remainPct === null ? (tray?.remain === undefined || tray?.remain === null ? "-" : String(tray.remain)) : `${Math.round(remainPct)}%`}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <>
+                  {/* 换料状态卡（与换盘状态卡同风格，紫 = 换色/换料） */}
+                  {filamentChange ? (
+                    <div
+                      className="mb-3 flex items-center gap-2 rounded-xl border border-[#af52de]/30 bg-[#af52de]/[0.06] px-3 py-2 text-sm animate-pulse dark:border-[#af52de]/40 dark:bg-[#af52de]/10"
+                      role="status"
+                    >
+                      <span className="relative flex h-2 w-2 shrink-0">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#af52de] opacity-60" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-[#af52de]" />
+                      </span>
+                      <span className="font-medium">换料中</span>
+                      <span className="text-muted-foreground">
+                        → 槽 {trayTarNum}
+                        {trayNowNum !== null ? `（原槽 ${trayNowNum}）` : ""}
+                      </span>
+                    </div>
+                  ) : null}
+                  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {slotIds.map((slotId) => {
+                      const tray = trayMap.get(slotId) ?? null;
+                      const colorHex = tray ? normalizeColorHex(tray?.color) : null;
+                      const remainPct = tray ? normalizeRemainPct(tray?.remain) : null;
+                      // 空/缺料槽：槽位对象缺失，或颜色/材质/余量全缺（固件对空槽常报空串）
+                      const emptySlot =
+                        !tray || (colorHex === null && !tray?.type && remainPct === null);
+                      const isActive = trayNowNum !== null && trayNowNum === slotId;
+                      const isTarget = filamentChange && trayTarNum === slotId;
+                      const lowRemain = remainPct !== null && remainPct < AMS_LOW_REMAIN_PCT;
+                      return (
+                        <li
+                          key={`slot-${slotId}`}
+                          className={`min-w-0 rounded-xl border p-3 transition-colors ${
+                            isTarget
+                              ? "animate-pulse border-[#af52de]/50 bg-[#af52de]/[0.08] dark:border-[#af52de]/60 dark:bg-[#af52de]/15"
+                              : isActive
+                                ? "border-[#0071e3]/40 bg-[#0071e3]/[0.06] dark:border-[#0a84ff]/40 dark:bg-[#0a84ff]/10"
+                                : emptySlot
+                                  ? "border-dashed border-black/[0.12] bg-black/[0.02] dark:border-white/15 dark:bg-white/[0.03]"
+                                  : "border-black/[0.06] bg-white dark:border-white/10 dark:bg-white/5"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-medium">托盘 {slotId}</span>
+                            <span className="flex items-center gap-1.5">
+                              {isTarget ? (
+                                <Badge className="border-[#af52de]/40 bg-transparent text-[#af52de] dark:text-[#bf7ff2]" variant="outline">
+                                  换料中
+                                </Badge>
+                              ) : null}
+                              {isActive ? <Badge variant="info">使用中</Badge> : null}
+                            </span>
+                          </div>
+
+                          {emptySlot ? (
+                            <div className="mt-3 flex h-[72px] items-center justify-center rounded-lg text-sm text-muted-foreground">
+                              空槽 / 缺料
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mt-2 flex items-center gap-2">
+                                <span
+                                  className="h-6 w-6 shrink-0 rounded border border-black/10 dark:border-white/20"
+                                  style={{ backgroundColor: colorHex || "#cccccc" }}
+                                  aria-label={`托盘 ${slotId} 颜色`}
+                                  title={colorHex || String(tray?.color || "未知颜色")}
+                                />
+                                <span className="min-w-0 break-all text-xs text-muted-foreground">
+                                  {colorHex || (tray?.color ? String(tray.color) : "未知颜色")}
+                                </span>
+                              </div>
+                              <div className="mt-2 text-sm">{tray?.type || "材质未知"}</div>
+                              {/* 余量可视化：进度条 + 低余量标黄；缺失时显示「未知」 */}
+                              <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                                <span className={lowRemain ? "font-medium text-[#c93400] dark:text-[#ff9500]" : "text-muted-foreground"}>
+                                  余量
+                                </span>
+                                <span
+                                  className={`font-mono tabular-nums ${
+                                    lowRemain ? "font-medium text-[#c93400] dark:text-[#ff9500]" : "text-foreground"
+                                  }`}
+                                >
+                                  {remainPct === null
+                                    ? tray?.remain === undefined || tray?.remain === null
+                                      ? "未知"
+                                      : String(tray.remain)
+                                    : `${Math.round(remainPct)}%`}
+                                </span>
+                              </div>
+                              <div
+                                className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/15"
+                                role="progressbar"
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={remainPct === null ? undefined : Math.round(remainPct)}
+                                aria-label={`托盘 ${slotId} 余量`}
+                              >
+                                {remainPct === null ? null : (
+                                  <div
+                                    className={`h-full rounded-full transition-[width] duration-500 ${
+                                      lowRemain ? "bg-[#ff9500]" : "bg-[#34c759]"
+                                    }`}
+                                    style={{ width: `${Math.max(0, Math.min(100, remainPct))}%` }}
+                                  />
+                                )}
+                              </div>
+                              {lowRemain ? (
+                                <div className="mt-1 text-xs font-medium text-[#c93400] dark:text-[#ff9500]">
+                                  余量不足 {AMS_LOW_REMAIN_PCT}%，请及时补充
+                                </div>
+                              ) : null}
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
               )}
             </CardContent>
           </Card>

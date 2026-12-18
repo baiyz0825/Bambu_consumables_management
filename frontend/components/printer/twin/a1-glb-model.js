@@ -16,7 +16,8 @@
  * GLB 特有处理：
  * - **位移**：按锚点识别到的部件做增量位移（有零点，避免中途打开页面瞬移）
  * - **打印件**：GLB 里没有"正在打印的物体"，额外渲染一个随层生长的方块
- * - **故障**：所有已识别部件红色脉冲
+ * - **故障**：按 HMS 模块号定位锚点红色脉冲（03→龙门/喷头、05→屏幕、
+ *   07→AMS、其余→整机）；映射表与解析在 `state-mapping.js`
  */
 
 import { useMemo, useRef } from "react";
@@ -24,11 +25,27 @@ import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
-import { A1_GEOMETRY, collectAnchorParts } from "./model-manifest";
-import { damp, heatColor, hmsPulse, printPose } from "./state-mapping";
+import { ANCHOR_KEYS, A1_GEOMETRY, collectAnchorParts } from "./model-manifest";
+import { damp, heatColor, hmsPulse, printPose, resolveHmsAnchors } from "./state-mapping";
+import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
 const TARGET_HEIGHT_MM = A1_GEOMETRY.printerHeightMM;
+
+/** 锚点部件列表 → 带 emissive 的材质列表（HMS 脉冲 / 温度变色共用）。 */
+function collectEmissiveMaterials(list) {
+  const out = [];
+  (list || []).forEach((obj) =>
+    obj.traverse((n) => {
+      if (!n.isMesh || !n.material) return;
+      const arr = Array.isArray(n.material) ? n.material : [n.material];
+      arr.forEach((m) => {
+        if (m && m.emissive) out.push(m);
+      });
+    })
+  );
+  return out;
+}
 
 export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateChangeActive = false }) {
   const { scene } = useGLTF("/models/a1.glb");
@@ -87,22 +104,13 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
     return map;
   }, [parts]);
 
-  // 收集需要变色的材质
-  const heatMaterials = useMemo(() => {
-    const collect = (list) => {
-      const out = [];
-      list.forEach((obj) =>
-        obj.traverse((n) => {
-          if (!n.isMesh || !n.material) return;
-          const arr = Array.isArray(n.material) ? n.material : [n.material];
-          arr.forEach((m) => {
-            if (m && m.emissive) out.push(m);
-          });
-        })
-      );
-      return out;
-    };
-    return { toolhead: collect(parts.toolhead), bed: collect(parts.bed) };
+  // 收集需要变色的材质：按锚点分桶（温度色 + HMS 按模块脉冲共用一套）
+  const anchorMaterials = useMemo(() => {
+    const out = {};
+    ANCHOR_KEYS.forEach((key) => {
+      out[key] = collectEmissiveMaterials(parts[key]);
+    });
+    return out;
   }, [parts]);
 
   // 热床位置（世界坐标），用于放打印件
@@ -129,10 +137,14 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
   const partHRef = useRef(0);
   const zeroY = useRef(null);
   const zeroBedY = useRef(null);
+  // 上一帧被 HMS 红色脉冲涂过的材质：故障清除后要复位成黑，避免残留红色
+  const hmsPaintedRef = useRef(new Set());
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const t = performance.now() / 1000;
+    // 减少动效（T3-5）：t 恒为 0 → 扫描 / 脉冲冻结在合法静态相位
+    const reduced = prefersReducedMotion();
+    const t = reduced ? 0 : performance.now() / 1000;
 
     // —— 层进度 → 位姿（公共映射；换盘层时喷头示意移向 AMS 侧）——
     const pose = printPose(tw, layerIndex, t, { plateChange: plateChangeActive });
@@ -176,25 +188,34 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
 
     // —— 温度 → emissive（公共映射 heatColor，GLB 只写 emissive，不动基色）——
     const nozzleHeat = heatColor(tw.nozzleTemp);
-    heatMaterials.toolhead.forEach((m) => m.emissive.copy(nozzleHeat).multiplyScalar(0.3));
+    anchorMaterials.toolhead.forEach((m) => m.emissive.copy(nozzleHeat).multiplyScalar(0.3));
 
     // 热床是黑色 PEI 板，视觉上只该"微微发暖"
     const bedHeat = heatColor(tw.bedTemp * 0.85);
-    heatMaterials.bed.forEach((m) => m.emissive.copy(bedHeat).multiplyScalar(0.25));
+    anchorMaterials.bed.forEach((m) => m.emissive.copy(bedHeat).multiplyScalar(0.25));
 
-    // —— HMS 故障：所有已识别部件红色脉冲（AMS 由叠加的 AmsLiteModel 负责）——
+    // —— HMS 故障：GLB 按模块号定位锚点（T3-5，公共映射 resolveHmsAnchors）——
+    // 03 运动 → 龙门/喷头；05 主板 → 屏幕；07 AMS → 料仓（叠加层 AmsLiteModel 负责）；
+    // 0C / 18 / 未知模块 → 整机脉冲。故障清除时把上一帧涂红的材质复位。
     const pulse = hmsPulse(tw.hms.count, t);
-    if (pulse > 0) {
-      Object.values(parts)
-        .flat()
-        .forEach((obj) =>
-          obj.traverse((n) => {
-            if (!n.isMesh || !n.material) return;
-            const arr = Array.isArray(n.material) ? n.material : [n.material];
-            arr.forEach((m) => m?.emissive && m.emissive.setRGB(pulse, 0, 0));
-          })
-        );
-    }
+    const { anchors, wholeMachine } = resolveHmsAnchors(tw.hms);
+    const painted = hmsPaintedRef.current;
+    const nextPainted = new Set();
+    ANCHOR_KEYS.forEach((key) => {
+      const active = pulse > 0 && (wholeMachine || anchors.has(key));
+      if (!active) return;
+      // 喷头/热床的温度色每帧都会重写 emissive，红色残留会被自然覆盖，
+      // 无需进入复位集合（复位只针对没有每帧写入方的锚点）
+      const heatCovered = key === "toolhead" || key === "bed";
+      anchorMaterials[key].forEach((m) => {
+        m.emissive.setRGB(pulse, 0, 0);
+        if (!heatCovered) nextPainted.add(m);
+      });
+    });
+    painted.forEach((m) => {
+      if (!nextPainted.has(m)) m.emissive.setRGB(0, 0, 0);
+    });
+    hmsPaintedRef.current = nextPainted;
   });
 
   return (

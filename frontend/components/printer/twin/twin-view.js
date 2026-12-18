@@ -14,8 +14,8 @@
  * 本文件只做「注册表数据 → 组件实现」的绑定，契约本身在 model-manifest.js。
  */
 
-import { Suspense, useEffect, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Canvas, useThree } from "@react-three/fiber";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 
 import { A1Model } from "./a1-model";
@@ -24,6 +24,8 @@ import { AmsLiteModel } from "./ams-lite-model";
 import { ModelBoundary } from "./model-boundary";
 import { resolveModelEntry } from "./model-manifest";
 import { PrintedObject } from "./printed-object";
+import { webglSupported } from "./webgl-support";
+import { formatGcodeState, formatStage, toNumber } from "../../../lib/printer-control-api";
 
 /** 机型 id → 组件实现（GLB 版 / 参数化回退 / 需叠加的配件模型）。 */
 const MODEL_IMPLEMENTATIONS = {
@@ -34,6 +36,60 @@ const MODEL_IMPLEMENTATIONS = {
     AccessoryModel: AmsLiteModel
   }
 };
+
+/**
+ * 页面不可见 / 面板不在视口时的单帧同步（T3-5）：
+ * frameloop 降为 "demand" 期间 SSE 仍会更新 state——这里在每次 state 变化、
+ * 以及恢复活跃时主动 invalidate 一次，保证恢复后第一帧就是最新数据。
+ */
+function SyncOnState({ state, active }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    invalidate();
+  }, [state, active, invalidate]);
+  return null;
+}
+
+/**
+ * WebGL 不可用时的静态示意卡（T3-5 健壮性）。
+ *
+ * 与 `model-boundary.js`（GLB 文件加载失败 → 参数化模型）分层不同：
+ * WebGL 探测失败连 Canvas 都不能创建，是更早的一层，此时以纯 SVG
+ * 示意图 + 文字状态兜底，保证设备详情页不白屏。
+ */
+function StaticTwinFallback({ state, geometryReady }) {
+  // 阶段文案与实时面板一致：语义 stage 优先，退回 gcode_state 中文
+  const stageLabel = formatStage(state?.stage) ?? formatGcodeState(state?.gcode_state) ?? "未知";
+  const progress = toNumber(state?.progress);
+  const running = String(state?.gcode_state ?? "").trim().toUpperCase() === "RUNNING";
+
+  return (
+    <div className="relative flex h-[420px] w-full flex-col items-center justify-center gap-2 rounded-xl ring-1 ring-black/10 dark:ring-white/10 bg-[radial-gradient(120%_95%_at_50%_0%,#f8fafc_0%,#e9eef5_55%,#dbe2ec_100%)] dark:bg-[radial-gradient(120%_95%_at_50%_0%,#1d2432_0%,#141925_58%,#0e121b_100%)]">
+      {/* A1 门式结构示意：底座 + 双立柱 + 龙门 + 喷头 + 热床 */}
+      <svg width="180" height="150" viewBox="0 0 180 150" aria-hidden="true">
+        <rect x="25" y="118" width="130" height="20" rx="3" className="fill-slate-400/70 dark:fill-white/25" />
+        <rect x="40" y="24" width="9" height="96" rx="2" className="fill-slate-400/60 dark:fill-white/20" />
+        <rect x="131" y="24" width="9" height="96" rx="2" className="fill-slate-400/60 dark:fill-white/20" />
+        <rect x="34" y="18" width="112" height="10" rx="2" className="fill-slate-500/70 dark:fill-white/30" />
+        <rect x={running ? "96" : "48"} y="26" width="22" height="18" rx="2" className="fill-slate-600/80 dark:fill-white/40" />
+        <rect x="52" y="102" width="76" height="8" rx="2" className="fill-slate-600/70 dark:fill-white/30" />
+        {geometryReady ? (
+          <rect x="70" y="80" width="40" height="22" rx="2" className="fill-[#0071e3]/50 dark:fill-[#0a84ff]/50" />
+        ) : null}
+      </svg>
+      <div className="text-base font-semibold text-slate-700 dark:text-white/85">{stageLabel}</div>
+      {progress !== null ? (
+        <div className="text-xs text-slate-500 dark:text-white/55">总进度 {Math.round(progress)}%</div>
+      ) : null}
+      <div className="px-6 text-center text-xs text-slate-500 dark:text-white/45">
+        当前环境不支持 WebGL（3D 已停用），以上为静态示意；其余实时数据不受影响。
+      </div>
+      <div className="absolute right-3 top-2 rounded-full bg-slate-900/5 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-900/10 dark:bg-white/10 dark:text-white/70 dark:ring-white/10">
+        静态示意{geometryReady ? " · 真实打印件" : " · 打印件示意"}
+      </div>
+    </div>
+  );
+}
 
 /**
  * 真实打印件几何（T3-2）：
@@ -92,11 +148,55 @@ export function TwinView({
     };
   }, [entry.glbPath]);
 
+  // —— WebGL 可用性（T3-5 健壮性，比 GLB 加载更早的一层）——
+  // Canvas 创建失败的报错发生在 R3F 初始化内部，ModelBoundary 拦不住首帧，
+  // 所以在渲染 Canvas 之前先探测；不支持则整卡降级为静态示意。
+  const [webgl, setWebgl] = useState(null);
+  useEffect(() => {
+    setWebgl(webglSupported());
+  }, []);
+
+  // —— 渲染暂停（T3-5）：页面隐藏 / 面板滚出视口时 frameloop 降为 demand ——
+  // SSE 数据照常更新（React 状态仍变），由 SyncOnState 在每次更新后
+  // invalidate 一帧；恢复可见时同样先 invalidate 一次再回到 always 循环。
+  const containerRef = useRef(null);
+  const [inViewport, setInViewport] = useState(true);
+  const [pageVisible, setPageVisible] = useState(true);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setInViewport(entries.some((e) => e.isIntersecting));
+      },
+      { threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const sync = () => setPageVisible(!document.hidden);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+
+  const renderActive = inViewport && pageVisible;
+
   const usingGlb = mode === "glb";
   const { GlbModel, ProceduralModel, AccessoryModel } = impl;
 
+  // WebGL 探测完成且不可用 → 整卡静态降级（hook 已全部执行完，可安全提前返回）
+  if (webgl === false) {
+    return <StaticTwinFallback state={state} geometryReady={geometryReady} />;
+  }
+
   return (
     <div
+      ref={containerRef}
       className={
         "relative h-[420px] w-full overflow-hidden rounded-xl ring-1 ring-black/10 dark:ring-white/10 " +
         // 摄影棚「无缝背景墙」：径向渐变，上亮下收，避免纯黑的生硬对比
@@ -107,9 +207,11 @@ export function TwinView({
       <Canvas
         camera={{ position: [820, 560, 960], fov: 30, near: 1, far: 8000 }}
         dpr={[1, 2]}
+        frameloop={renderActive ? "always" : "demand"}
         gl={{ antialias: true, alpha: true }}
         style={{ background: "transparent" }}
       >
+        <SyncOnState state={state} active={renderActive} />
         {/*
           IBL（基于图像的环境光照）：产品查看器的业界标准配方。
           用 Lightformer 程序化生成环境贴图（不下载 HDRI 文件，内网可用），

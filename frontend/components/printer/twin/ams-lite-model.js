@@ -18,6 +18,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
 import { coilStates } from "./state-mapping";
+import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
 /** 料盘尺寸：外径 90 / 线材外沿 72 / 盘厚 44（与参数化模型一致） */
@@ -43,7 +44,8 @@ export function AmsLiteModel({ state }) {
   const tw = useTwinState(state);
 
   useFrame(() => {
-    const t = performance.now() / 1000;
+    // 减少动效（T3-5）：t 恒为 0 → 换料 / 故障脉冲冻结在静态相位
+    const t = prefersReducedMotion() ? 0 : performance.now() / 1000;
 
     // 料卷状态：颜色 / 换料目标槽脉冲 / AMS 故障（公共映射）
     coilStates(tw, t).forEach((coil, index) => {
