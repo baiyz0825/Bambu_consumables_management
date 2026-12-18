@@ -1,0 +1,59 @@
+# T5-1b: Bambu Lab A1 简化整机（示意级，可被 twin 加载并按锚点驱动）。
+#
+# 设计目标（见 tools/sculta/README.md 与 frontend/public/models/README.md）：
+# - 不是精细外观，而是「龙门 / 喷头 / 热床 / 屏幕」锚点齐备的简化结构；
+# - 尺寸按 A1 公开规格等比例示意（整机高 ~430、构建体积 256³，见
+#   frontend/components/printer/twin/model-manifest.js 的 A1_GEOMETRY）；
+# - 节点命名严格符合 ANCHOR_CONTRACT[key].glb 正则：
+#   body（无锚点=机身） / bed→heatbed / gantry / toolhead / screen。
+#
+# 坐标约定（Sculta 为 Z-up，导出 GLB 自动转 Y-up 并缩放到米）：
+#   x = 打印 X（左右），y = 打印 Y（前后，热床行程方向），z = 高度（打印 Z）。
+# 单位：mm（units("mm")）。
+#
+# 复现命令：cd tools/sculta && npm install && node build.mjs
+#
+# 降级说明：A1 真实外观的曲面（风罩、线壳、圆角底座）此处用方框/圆柱组合
+# 示意，不做 shell/subsurf 细化——目标是「可加载 + 可按锚点驱动」。
+
+units("mm")
+
+# —— 机身：底座 + 后侧两根立柱（不属于任何锚点，twin 视为机身不动）——
+_base_slab = box(420, 380, 50) | move(0, 0, 25)
+body = _base_slab
+    | add(box(45, 45, 405), at=(-170, -150, 227.5))
+    | add(box(45, 45, 405), at=(170, -150, 227.5))
+    | mat("a1_frame", color=(0.30, 0.32, 0.36), metallic=0.2, roughness=0.55)
+    | group("body") | pivot("base")
+
+# —— 热床：256×256 PEI 板 + 底部 Y 拖板（整体随床沿 y 前后移动）——
+# 顶层节点名 "bed" 命中 ANCHOR_CONTRACT.bed 的 ^bed\b，子节点 heatbed 命中 heatbed。
+bed = box(256, 256, 8)
+    | add(box(80, 200, 42), at=(0, -40, -25))
+    | mat("a1_bed", color=(0.10, 0.10, 0.11), roughness=0.7)
+    | group("bed/heatbed") | pivot("base")
+bed = bed | move(0, 0, 96) # 板顶 z=100
+
+# —— 龙门横梁：跨在两立柱之间，随层高升降（twin 对 gantry 做整体 y 位移）——
+gantry = box(295, 45, 60)
+    | mat("a1_gantry", color=(0.42, 0.44, 0.48), metallic=0.3, roughness=0.5)
+    | group("gantry") | pivot("base")
+gantry = gantry | move(0, -150, 390)
+
+# —— 喷头滑块：挂在横梁前侧，随层高 + 沿横梁走 X（twin 对 toolhead 做 x/y 位移）——
+# 主体方块 + 下伸细喷嘴柱（喷嘴底 z=100 恰在床面高度）。
+toolhead = box(90, 75, 140)
+    | add(cyl(9, 120, segs=24), at=(0, 0, -130))
+    | mat("a1_toolhead", color=(0.16, 0.17, 0.19), metallic=0.25, roughness=0.55)
+    | group("toolhead") | pivot("base")
+toolhead = toolhead | move(0, -90, 290)
+
+# —— 屏幕：右前角，立柱支撑 + 竖立面板（静态锚点，暂无数据联动）——
+# 降级：真实 A1 屏幕带 ~20° 后仰，此处保持竖直面板——先并集后整体 rot 会导致
+# 支撑柱与机身底座干涉（rot 平移了柱体），竖直方案可保证支撑柱底恰好落在
+# 底座顶面（CONTACT 不相交）。
+screen = box(110, 14, 75)
+    | add(box(16, 16, 40), at=(0, 8, -45))
+    | move(165, 170, 115)
+    | mat("a1_screen", color=(0.08, 0.09, 0.10), roughness=0.35)
+    | group("screen") | pivot("base")

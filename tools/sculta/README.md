@@ -1,0 +1,106 @@
+# tools/sculta —— Sculta 数字孪生资产管线（T5-1）
+
+用 [Sculta](https://github.com/wrong-nebula/sculta)（`sculta-3d` npm 包，Rust/WASM
+CSG 建模内核）从声明式 `.pipe` 脚本生成数字孪生 GLB 资产，供
+`frontend/components/printer/twin/` 加载并按锚点契约驱动。
+
+## 目录结构
+
+```
+tools/sculta/
+├── package.json          # 独立包（不动 frontend/package.json），devDependency 锁 sculta-3d@0.4.7
+├── package-lock.json     # 锁定构建工具链版本（可复现构建）
+├── build.mjs             # 构建器：lint → 导出 GLB → GLB 自检（锚点命名契约）
+├── scripts/
+│   ├── a1-sculta.pipe        # A1 简化整机（龙门/喷头/热床/屏幕/机身）
+│   └── ams-lite-sculta.pipe  # AMS Lite 料仓（frame + coil_0..coil_3）
+└── README.md             # 本文件
+```
+
+## 使用
+
+```bash
+cd tools/sculta
+npm install        # 安装 sculta-3d@0.4.7（WASM 版 CLI，无需 Rust 工具链）
+npm run build      # = node build.mjs：lint + 导出 + 校验，产物写入 frontend/public/models/
+npm run check      # = node build.mjs --check：只跑 lint 与已生成产物的 GLB 校验，不写产物
+```
+
+构建任一环节失败（脚本语法错误、水密/退化面检查不通过、装配接触 lint 有
+findings、GLB 节点命名不符合契约）都会以非零码退出。
+
+## 产物
+
+| 文件（frontend/public/models/） | 大小 | 内容 | 锚点 |
+|---|---|---|---|
+| `a1-sculta.glb` | ~16 KB | A1 简化整机：机身 + 龙门 + 喷头 + 热床 + 屏幕（~272 tris） | `bed→heatbed` / `gantry` / `toolhead` / `screen`，`body` 为机身 |
+| `ams-lite-sculta.glb` | ~40 KB | AMS Lite：支架 + 4 料卷位（~1122 tris） | 根节点 `ams`，子节点 `coil_0..coil_3` + `frame` |
+
+两产物均远小于 2MB，**入库提交**（twin 现有 `a1.glb` 也入库；全新 checkout 无需
+本地装 Sculta 即可跑 frontend 测试与构建）。
+
+## 接入 twin（T5-1d，人工目检后执行，本任务未改动 twin 代码）
+
+`MODEL_REGISTRY` / `ANCHOR_CONTRACT` 定义在
+`frontend/components/printer/twin/model-manifest.js`，当前 a1 条目仍指向
+`/models/a1.glb`（官方 CAD 转换）。切换到 Sculta 产物只需：
+
+1. 把 a1 条目 `glbPath` 改为 `"/models/a1-sculta.glb"`（或在 `MODEL_REGISTRY`
+   加新机型条目 `id`/`glbPath`，并在 `twin-view.js` 的 `MODEL_IMPLEMENTATIONS`
+   绑定组件）；
+2. twin 加载器会按「整机高度 ≈ 430mm」自动缩放、底部对齐床面、水平居中，
+   无需改几何常量（产物按 A1 公开规格等比例建模）；
+3. AMS：现有 a1 条目走参数化叠加层 `ams-lite-model.js`（`needsAmsOverlay`
+   语义）。若要用 `ams-lite-sculta.glb` 替代叠加层，需在 twin 组件里加载它并
+   挂到机身右侧——**本任务未实现该挂载**，产物已按 ams 锚点契约命名备用。
+4. 切换前先人工目检渲染效果（`npm run dev` → 数字孪生页面）。
+
+## 建模脚本语法要点（踩坑记录）
+
+- 注释用 `#`；`//` 是 floor 除法不是注释。
+- 续行的 `|` 必须在行首，且赋值 `name =` 的同一行必须有首个表达式
+  （`name = expr` 后接 `\n    | op(...)`）。
+- `rot()` 参数是**角度**不是弧度。
+- `add(b, at=)` 中 `at` 是 b 的**中心点**世界坐标；对**已 rot 过**的零件做
+  add 会退化成两个独立 shell（lint 报 FLOATING_SHELL）——先并集后整体旋转。
+- 分离的零件若仅在面上接触（CONTACT）是干净的；体积交叠（INTERSECTING）
+  是 lint finding。让连接件互相嵌入体积，而不是贴面。
+- 所有 prims（box/cyl/pipe）以**中心**为原点居中；`| pivot("base")` 把零件
+  原点移到包围盒底部（建议每个 part 最后设置）。
+- 4 个相同几何的 coil 在 GLB 里会去重共享 1 个 mesh，节点仍各自独立命名。
+
+## 降级说明（T5-1b 简化取舍）
+
+- A1：风罩/线壳/圆角底座等曲面简化为方框+圆柱组合；屏幕保持竖直
+  （真实 ~20° 后仰：对已旋转零件做布尔并会与底座干涉，见上）。
+- AMS：料卷简化为带中心孔厚环（真实为「线材卷+双侧盘片」）；进料器方块与
+  黄色送丝齿轮省略。
+
+## 可复现性
+
+- `package.json` 用**精确版本** `"sculta-3d": "0.4.7"`（无 `^`/`~`），
+  配合提交的 `package-lock.json` 固定工具链；
+- 本记录（2026-12-19）生成环境：Node v22.23.4 / macOS（arm64），CLI
+  `sculta 0.4.7 (WASM)`；
+- 复现命令：`cd tools/sculta && npm ci && node build.mjs`（GLB 为确定性
+  几何输出，逐字节可能有差异，但结构/命名/尺寸应一致——以
+  `npm run check` 全绿为准）。
+
+## 许可评估（GPL-3.0-or-later）
+
+- **工具链**：`sculta-3d` 是 GPL-3.0-or-later。它**只作为构建期 CLI 使用**
+  （本仓库仅 `tools/sculta/node_modules` 本地安装，不进入 frontend 依赖、
+  不打进应用包、不在运行时被应用代码 import）。仓库里提交的
+  `package.json`/`package-lock.json` 只是版本声明与锁定记录，不构成对 GPL
+  程序的再分发；若未来用 Docker/CI 镜像分发含 `sculta-3d` 的构建环境，则
+  构成再分发，需遵守 GPL-3（保留许可与版权声明、提供对应源码）。
+- **产物**：`a1-sculta.glb` / `ams-lite-sculta.glb` 的几何由**我们自己的
+  `.pipe` 脚本**（本仓库原创，非 sculta 自带素材）定义，Sculta 只是编译
+  工具。按通行的「GPL 程序的普通输出不自动携带 GPL（除非输出构成对程序
+  本身的衍生）」理解，几何数据不因使用 GPL 工具而被传染；作为预防措施，
+  本 README 保留工具来源声明，`.pipe` 脚本头注明生成方式。
+  *该结论与 GPL-3 对"输出"条款的边界解释相关，正式商用前建议过一遍法务
+  确认（待法务确认项：GPL 工具产出的数据文件是否被认定为衍生作品）。*
+- **frontend 应用**：不需要因引入本管线而改变许可（管线不进运行时）；
+  GLB 资产若需对外声明来源，注明
+  "geometry authored in-repo via sculta-3d 0.4.7 (GPL-3.0-or-later build tool)"。

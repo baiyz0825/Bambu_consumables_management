@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import StudioPresetsCard from "../../components/settings/studio-presets";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 
 const ENTRIES = [
@@ -59,6 +60,9 @@ export default function Page() {
           </Link>
         ))}
       </div>
+
+      {/* T4-6：Bambu Studio 预设同步（读取 / 备份 / 恢复），非导航卡片直接内嵌 */}
+      <StudioPresetsCard />
     </div>
   );
 }

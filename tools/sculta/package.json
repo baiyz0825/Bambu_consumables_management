@@ -1,0 +1,14 @@
+{
+  "name": "sculta-asset-pipeline",
+  "version": "0.0.0",
+  "private": true,
+  "description": "T5-1: Sculta 建模管线 —— .pipe 脚本生成 twin 数字孪生 GLB 资产（lint 校验 + 锚点命名自检）",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  },
+  "devDependencies": {
+    "sculta-3d": "0.4.7"
+  }
+}

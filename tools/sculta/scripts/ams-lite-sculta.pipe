@@ -1,0 +1,43 @@
+# T5-1b: AMS Lite 简化料仓（示意级，standalone GLB，可被 twin 作为 ams 锚点加载）。
+#
+# 命名契约（遵循 frontend/components/printer/twin/ams-lite-model.js 的
+# 参数化 AMS 结构与 model-manifest.js 的 ANCHOR_CONTRACT.ams 正则）：
+# - 根级组 "ams"（命中 /ams|spool|filament|料盘/i，整棵子树归 ams 锚点）；
+# - 子节点 frame（支架）+ coil_0..coil_3（4 料卷位，与参数化模型
+#   coilRefs/coilIndex 顺序一致：2 行 × 2 列，先上排左右、再下排左右）。
+#
+# 尺寸取自 ams-lite-model.js 参数化几何 × 0.82（其根组 scale）：
+#   料盘外径 180→148、盘厚 44→36、中心孔 40→32、卷位高度 258/100→212/82
+#   （调整为 250/100：上排抬高 2mm 以上避开下排外缘与横撑，见下方说明）。
+#
+# 降级说明：参数化模型的进料器方块 / 黄色送丝齿轮 / 带孔双盘片（ring）
+# 简化为单个带中心孔的厚环（pipe 原语）——真实 AMS 料卷为「线材卷 + 双侧
+# 盘片」，pipe 环足以表达料卷轮廓与中心孔。
+#
+# 坐标约定：x = 前后料卷轴线方向（料卷沿 x 轴向旋转），
+#           y = 深度（左右两列），z = 高度（上下两行）。单位 mm。
+#
+# 复现命令：cd tools/sculta && npm install && node build.mjs
+
+units("mm")
+
+# —— 支架：底座板 + 两根立柱 + 两条横撑（立在料卷两侧，靠机器一侧 x<0）——
+# 底座板沿 x 偏移 -18（参数化模型底座 position x=-22 × 0.82），立柱下端嵌入
+# 底座板（z 5..317 与底座 0..11 体积交叠），保证布尔并后单 shell。
+_base = box(113, 369, 11) | move(-18, 0, 5.5)
+frame = _base
+    | add(box(22, 22, 312), at=(-70, -136, 161))
+    | add(box(22, 22, 312), at=(-70, 136, 161))
+    | add(box(50, 14, 14), at=(-45, -136, 310))
+    | add(box(50, 14, 14), at=(-45, 136, 310))
+    | mat("ams_frame", color=(0.76, 0.78, 0.82), metallic=0.3, roughness=0.5)
+    | group("ams/frame") | pivot("base")
+
+# —— 4 个料卷位：带中心孔的厚环，轴线沿 x（2 行 × 2 列）——
+# 与 ams-lite-model.js COIL_POSITIONS 顺序一致：
+#   coil_0 = 上左 / coil_1 = 上右 / coil_2 = 下左 / coil_3 = 下右
+# （"上"= 高位 250，"下" = 低位 100，两排外缘间隙 2mm；左右 = 深度 -97 / +97）
+coil_0 = pipe(74, 16, 36) | rot(0, 90, 0) | move(0, -97, 250) | mat("ams_coil_a", color=(0.55, 0.58, 0.62), roughness=0.65) | group("ams/coil_0") | pivot("base")
+coil_1 = pipe(74, 16, 36) | rot(0, 90, 0) | move(0, 97, 250) | mat("ams_coil_b", color=(0.58, 0.55, 0.52), roughness=0.65) | group("ams/coil_1") | pivot("base")
+coil_2 = pipe(74, 16, 36) | rot(0, 90, 0) | move(0, -97, 100) | mat("ams_coil_c", color=(0.52, 0.58, 0.55), roughness=0.65) | group("ams/coil_2") | pivot("base")
+coil_3 = pipe(74, 16, 36) | rot(0, 90, 0) | move(0, 97, 100) | mat("ams_coil_d", color=(0.60, 0.56, 0.60), roughness=0.65) | group("ams/coil_3") | pivot("base")
