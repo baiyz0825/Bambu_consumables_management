@@ -42,8 +42,18 @@ const MODEL_IMPLEMENTATIONS = {
  * - `artifactId` 存在但 geometry 未就绪 → 几何在加载中：保留示意方块，
  *   角标注明「几何加载中」，不闪黑；
  * - 两者都缺 → 沿用示意方块（标注「示意」）。
+ *
+ * `plateChangeActive`（T3-4，可选）：当前层落在换盘层时由面板传入，
+ * 仅在容器左上角渲染一个脉冲角标做轻量视觉反馈，不改动模型内部动画。
  */
-export function TwinView({ state, layerIndex = null, printerModel = null, geometry = null, artifactId = null }) {
+export function TwinView({
+  state,
+  layerIndex = null,
+  printerModel = null,
+  geometry = null,
+  artifactId = null,
+  plateChangeActive = false
+}) {
   const entry = resolveModelEntry(printerModel);
   const impl = MODEL_IMPLEMENTATIONS[entry.id] ?? MODEL_IMPLEMENTATIONS.a1;
 
@@ -145,6 +155,15 @@ export function TwinView({ state, layerIndex = null, printerModel = null, geomet
       <div className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-slate-500/80 dark:text-white/45">
         拖拽旋转 · 滚轮缩放
       </div>
+      {plateChangeActive ? (
+        <div className="pointer-events-none absolute left-3 top-2 flex animate-pulse items-center gap-1.5 rounded-full bg-[#0071e3] px-2.5 py-1 text-[11px] font-medium text-white shadow-sm dark:bg-[#0a84ff]">
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-70" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+          </span>
+          换盘中
+        </div>
+      ) : null}
       <div className="pointer-events-none absolute right-3 top-2 rounded-full bg-slate-900/5 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-900/10 dark:bg-white/10 dark:text-white/70 dark:ring-white/10">
         {usingGlb ? "真实模型 (GLB)" : "参数化模型"}
         {geometryReady

@@ -121,6 +121,19 @@ export function listArtifacts({ printerId = null, limit = 20 } = {}) {
 }
 
 /**
+ * 当前打印任务与合盘产物的绑定（数字孪生 T2-4）。
+ * 后端按实时状态的 `gcode_file` / `subtask_name` 精确匹配产物。
+ * 返回 `{ matched, artifact_id, match_basis, confidence, artifact, plate_count,
+ * layers_url, geometry_url, gcode_file, subtask_name, state, reason }`；
+ * 未匹配时 `matched=false` 且 `reason` 说明原因；打印机不存在时 404。
+ */
+export function getPrinterJobLayers(printerId) {
+  return fetchJson(`/realtime/printers/${encodeURIComponent(printerId)}/job-layers`, {
+    timeoutMs: 15000
+  });
+}
+
+/**
  * 产物的逐层索引，供数字孪生推算喷嘴位置。
  * 返回 `{ count, bbox, out_of_bounds, layers: [[z, xMin, xMax, yMin, yMax], ...] }`
  */

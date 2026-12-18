@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import artifact_geometry, brand_prices, cloud, color_mappings, controls, hms, jobs, mappings, material_ledger, plate_merger, printers, realtime, reports, spools, stocks, trays
+from app.api.routers import artifact_geometry, brand_prices, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printers, realtime, reports, spools, stocks, trays
 from app.db.session import async_session_factory, init_db
 from app.schemas.common import Health
 from app.services.event_processor import EventProcessor
@@ -48,6 +48,7 @@ app.include_router(jobs.router)
 app.include_router(brand_prices.router)
 app.include_router(reports.router)
 app.include_router(realtime.router)
+app.include_router(job_layers.router)
 app.include_router(trays.router)
 app.include_router(plate_merger.router)
 app.include_router(artifact_geometry.router)

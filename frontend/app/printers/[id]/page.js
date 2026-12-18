@@ -19,7 +19,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { DetailControlPanel } from "../../../components/printer/detail-control-panel";
 import { DetailHmsAlert } from "../../../components/printer/detail-hms-alert";
 import { DetailRealtimePanel } from "../../../components/printer/detail-realtime-panel";
-import { getArtifactGeometry, getArtifactLayers, listArtifacts } from "../../../lib/plate-merger-api";
+import {
+  getArtifactGeometry,
+  getArtifactLayers,
+  getPrinterJobLayers
+} from "../../../lib/plate-merger-api";
 
 /**
  * 打印机设备详情页。
@@ -108,35 +112,57 @@ export default function Page() {
   const [geometry, setGeometry] = useState(null);
   const [geometryArtifactId, setGeometryArtifactId] = useState(null);
 
+  // —— 当前任务产物绑定（T2-4）——
+  // 按实时状态的 gcode_file / subtask_name 精确绑定产物（后端
+  // /realtime/printers/{id}/job-layers），不再按打印机猜「最近 5 个产物」。
+  const [jobBinding, setJobBinding] = useState(null);
+  const [jobBindingLoading, setJobBindingLoading] = useState(false);
+  // liveState 是归一化事件 data_json，直接带 gcode_file / subtask_name
+  const jobFile = liveState?.gcode_file ?? null;
+  const jobSubtask = liveState?.subtask_name ?? null;
+  const boundJobKeyRef = useRef("");
+
   useEffect(() => {
     if (!printerId) return undefined;
+    // 绑定 key：打印机 + 当前任务的 gcode_file / subtask_name；
+    // 与最近一次已绑定（或绑定中）的 key 相同则跳过，避免 SSE 高频重复请求
+    const jobKey = `${printerId}|${jobFile ?? ""}|${jobSubtask ?? ""}`;
+    if (boundJobKeyRef.current === jobKey) return undefined;
+    boundJobKeyRef.current = jobKey;
+
     let cancelled = false;
+    setJobBindingLoading(true);
 
     (async () => {
+      const isCurrent = () => !cancelled && boundJobKeyRef.current === jobKey;
       try {
-        const artifacts = await listArtifacts({ printerId, limit: 5 });
-        if (cancelled || !Array.isArray(artifacts)) return;
+        const binding = await getPrinterJobLayers(printerId);
+        if (!isCurrent()) return;
 
-        // 优先正在打印/刚下发的产物，其次任意存在的产物
-        const candidate =
-          artifacts.find(
-            (item) => item.exists && (item.status === "printing" || item.status === "dispatched")
-          ) || artifacts.find((item) => item.exists);
-        if (!candidate) return;
+        if (!binding || !binding.matched || !binding.artifact_id) {
+          setJobBinding(binding ?? null);
+          // 新任务没绑上产物：清掉上一个任务的层索引 / 几何，避免展示错配数据
+          setLayerIndex(null);
+          setLayerSource(null);
+          setGeometry(null);
+          setGeometryArtifactId(null);
+          return;
+        }
 
+        setJobBinding(binding);
         // 先登记产物 id：TwinView 在几何加载期间显示「几何加载中」角标
-        if (!cancelled) setGeometryArtifactId(candidate.id);
+        setGeometryArtifactId(binding.artifact_id);
 
         // 层索引与真实几何是两个独立增强项：任一失败都不影响另一个
         const [layersResult, geometryResult] = await Promise.allSettled([
-          getArtifactLayers(candidate.id),
-          getArtifactGeometry(candidate.id)
+          getArtifactLayers(binding.artifact_id),
+          getArtifactGeometry(binding.artifact_id)
         ]);
-        if (cancelled) return;
+        if (!isCurrent()) return;
 
         if (layersResult.status === "fulfilled" && layersResult.value) {
           setLayerIndex(layersResult.value);
-          setLayerSource(candidate.file_name);
+          setLayerSource(binding.artifact?.file_name ?? null);
         }
         if (
           geometryResult.status === "fulfilled" &&
@@ -150,14 +176,16 @@ export default function Page() {
           setGeometryArtifactId(null);
         }
       } catch {
-        // 层索引 / 几何是增强项：拿不到就回退到摆动近似 + 示意方块，不打扰用户
+        // 绑定失败属于增强项：保持现有孪生体数据，不打扰用户
+      } finally {
+        if (isCurrent()) setJobBindingLoading(false);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [printerId]);
+  }, [printerId, jobFile, jobSubtask]);
   const [eventMeta, setEventMeta] = useState(null);
 
   const [connection, setConnection] = useState("connecting");
@@ -485,6 +513,8 @@ export default function Page() {
               printerModel={printer?.model ?? null}
               geometry={geometry}
               geometryArtifactId={geometryArtifactId}
+              jobBinding={jobBinding}
+              jobBindingLoading={jobBindingLoading}
             />
           </div>
         ) : (

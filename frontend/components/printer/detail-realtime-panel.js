@@ -16,6 +16,7 @@ import {
 } from "../../lib/printer-control-api";
 import { Badge } from "../ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import { LayerTimeline, resolvePlateChange } from "./twin/timeline";
 const TwinView = dynamic(() => import("./twin/twin-view").then((m) => m.TwinView), {
   ssr: false,
   loading: () => (
@@ -111,7 +112,9 @@ export function DetailRealtimePanel({
   layerSource = null,
   printerModel = null,
   geometry = null,
-  geometryArtifactId = null
+  geometryArtifactId = null,
+  jobBinding = null,
+  jobBindingLoading = false
 }) {
   const state = liveState && typeof liveState === "object" ? liveState : null;
   const hasData = Boolean(state);
@@ -131,6 +134,11 @@ export function DetailRealtimePanel({
   const spdMag = toNumber(state?.spd_mag);
   const stage = toNumber(state?.mc_print_stage);
 
+  // 换盘状态（T3-4）：当前层落在 is_plate_change 层上时激活；
+  // v2 的 plate_changes 能给出「盘 n → n+1」，旧结构只能报「换盘中」
+  const plateChange = resolvePlateChange(layerIndex, layerNum);
+  const plateChangeActive = Boolean(plateChange?.active);
+
   return (
     <div className="space-y-4">
       {/* —— 数字孪生：参数化 A1 模型，随实时状态联动 —— */}
@@ -148,13 +156,35 @@ export function DetailRealtimePanel({
             printerModel={printerModel}
             geometry={geometry}
             artifactId={geometryArtifactId}
+            plateChangeActive={plateChangeActive}
           />
+          {plateChangeActive ? (
+            <div
+              className="mt-2 flex items-center gap-2 rounded-xl border border-[#0071e3]/30 bg-[#0071e3]/[0.06] px-3 py-2 text-sm animate-pulse dark:border-[#0a84ff]/40 dark:bg-[#0a84ff]/10"
+              role="status"
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#0071e3] opacity-60 dark:bg-[#0a84ff]" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#0071e3] dark:bg-[#0a84ff]" />
+              </span>
+              <span className="font-medium">换盘中</span>
+              <span className="text-muted-foreground">
+                {plateChange.fromPlate !== null
+                  ? `盘 ${plateChange.fromPlate} → 盘 ${plateChange.toPlate}（第 ${plateChange.layer} 层）`
+                  : `检测到换盘动作（第 ${plateChange.layer} 层）`}
+              </span>
+            </div>
+          ) : null}
           <p className="mt-2 text-xs text-muted-foreground">
             {geometry && Array.isArray(geometry.objects) && geometry.objects.length > 0
               ? `打印件为产物 3MF 的真实网格${geometry.truncated ? "（超大模型已按上限截断）" : ""}，随层数逐层生长。`
               : layerIndex
                 ? `喷嘴位置来自 G-code 层索引（${layerIndex.count} 层${layerSource ? ` · ${layerSource}` : ""}），层内为匀速插值；打印件为示意方块。`
-                : "未匹配到合盘产物，喷嘴位置为估算摆动。合盘并下发后会自动使用层索引与真实几何。"}
+                : jobBindingLoading
+                  ? "正在按当前打印任务匹配合盘产物…"
+                  : jobBinding && !jobBinding.matched && jobBinding.reason
+                    ? `未匹配到当前打印任务的产物：${jobBinding.reason}`
+                    : "未匹配到合盘产物，喷嘴位置为估算摆动。合盘并下发后会自动使用层索引与真实几何。"}
           </p>
           {state?.hms?.length ? (
             <p className="mt-1 text-xs text-[#ff3b30]">
@@ -210,6 +240,10 @@ export function DetailRealtimePanel({
                   </span>
                 </div>
                 <Bar value={layerPct} label="层进度" tone="green" />
+
+                {/* 层动作时间轴（T3-4）：换盘分隔 + 暂停/换色/自定义动作标记；
+                    payload 缺失或旧结构时组件自行降级 / 返回 null */}
+                <LayerTimeline layerIndex={layerIndex} currentLayer={layerNum} className="pt-2" />
               </div>
 
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
