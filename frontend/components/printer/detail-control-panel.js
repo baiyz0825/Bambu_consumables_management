@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { toast } from "sonner";
 
 import {
   CALIBRATION_BITS,
@@ -9,14 +8,12 @@ import {
   amsChange,
   calibrate,
   describeBitmask,
-  describeControlError,
   extrudeFilament,
   formatTempPair,
   homeAxes,
   motionLockedReason,
   moveAxis,
   pausePrint,
-  pickConfirmRequest,
   resumePrint,
   sendGcode,
   setBedTemp,
@@ -30,17 +27,10 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { NativeSelect } from "../ui/native-select";
+import { ConfirmRequestDialog, useTwoPhaseRun } from "./two-phase-run";
 
 /** 后端 G-code 白名单（与 bambu_protocol.ALLOWED_GCODE 保持一致，仅用于提示）。 */
 const ALLOWED_GCODE_HINT = "G28 / G0 / G1 / G90 / G91 / G92 / M82 / M83 / M104 / M106 / M107 / M117 / M140 / M220 / M221 / M900";
@@ -111,11 +101,19 @@ function Section({ title, description, children, locked = false, lockedText = ""
  * - **loading 可见**：所有下发按钮在请求期间进入「下发中…」并禁用，避免重复下发。
  */
 export function DetailControlPanel({ printerId, liveState, onRefresh }) {
-  const [pending, setPending] = useState(null);
-  const [lastError, setLastError] = useState(null);
-  // T4-3d：后端返回 `require_confirm` 时暂存的确认信息（token + 中文影响说明）。
-  // 点「确认执行」才带码重放；点「取消」静默丢弃，不产生任何请求。
-  const [confirmRequest, setConfirmRequest] = useState(null);
+  // 下发流程（loading / 两阶段确认 / toast / 错误横幅）抽到 `two-phase-run.js`
+  // 的共用 hook（T3-6c，与孪生信息卡共用同一套确认弹窗与确认码语义）
+  const {
+    run,
+    busy,
+    pending,
+    lastError,
+    clearLastError,
+    confirmRequest,
+    confirmExecute,
+    cancelConfirm,
+    rejectLocal
+  } = useTwoPhaseRun({ printerId, onRefresh });
 
   // 温度
   const [tempMode, setTempMode] = useState("nozzle");
@@ -138,8 +136,6 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
   // G-code
   const [gcode, setGcode] = useState("");
 
-  const busy = pending !== null;
-
   const gcodeState = liveState?.gcode_state ?? null;
   const lockReason = motionLockedReason(gcodeState);
   const motionLocked = Boolean(lockReason);
@@ -153,63 +149,6 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
     tempMode === "nozzle"
       ? formatTempPair(liveState?.nozzle_temper, liveState?.nozzle_target_temper)
       : formatTempPair(liveState?.bed_temper, liveState?.bed_target_temper);
-
-  /**
-   * 统一的下发流程（T4-3d 两阶段）：loading → 若后端返回 `require_confirm`
-   * 则弹确认框（不执行、不报错）→ 用户确认后带 `confirm_token` 重放 →
-   * 成功 toast / 失败 toast，成功后触发一次状态刷新。
-   *
-   * @param {string} key 按钮/loading 标识
-   * @param {(confirmToken: string|null) => Promise<object>} fn 下发函数，
-   *        接受二次调用要携带的确认码（首调传 null）
-   * @param {string} okMessage 成功 toast 兜底文案
-   * @param {string|null} [confirmToken] 确认框「确认执行」时传入的确认码
-   */
-  async function run(key, fn, okMessage, confirmToken = null) {
-    if (!printerId || busy) return false;
-    setPending(key);
-    setLastError(null);
-    try {
-      const res = await fn(confirmToken);
-      const confirmInfo = pickConfirmRequest(res);
-      if (confirmInfo) {
-        // 首调命中破坏性动作：暂存确认信息，等用户决定，本次不算成功也不算失败
-        setConfirmRequest({ ...confirmInfo, key, fn, okMessage });
-        return false;
-      }
-      const detail = res && typeof res.detail === "string" && res.detail.trim() ? res.detail.trim() : null;
-      const hint = res && typeof res.hint === "string" && res.hint.trim() ? res.hint.trim() : null;
-      const warning = res && typeof res.warning === "string" && res.warning.trim() ? res.warning.trim() : null;
-      const desc = [hint, warning].filter(Boolean).join("　") || null;
-      toast.success(detail || okMessage, { description: desc });
-      if (typeof onRefresh === "function") onRefresh();
-      return true;
-    } catch (err) {
-      const info = describeControlError(err);
-      setLastError(info);
-      // 409 用 warning（可恢复的时序问题），其余用 error（真失败）
-      if (info.kind === "conflict") toast.warning(info.message, { description: info.title });
-      else toast.error(info.message, { description: info.title });
-      return false;
-    } finally {
-      setPending(null);
-    }
-  }
-
-  /** 确认框「确认执行」：带码重放原请求（token 由后端校验绑定与单次使用）。 */
-  async function confirmExecute() {
-    if (!confirmRequest || busy) return;
-    const { token, key, fn, okMessage } = confirmRequest;
-    setConfirmRequest(null);
-    await run(key, fn, okMessage, token);
-  }
-
-  /** 前端本地校验失败：不发请求，直接提示（避免把可预判的错误丢给后端）。 */
-  function rejectLocal(message) {
-    const info = { status: 0, kind: "invalid", title: "输入有误", message };
-    setLastError(info);
-    toast.error(message, { description: "输入有误" });
-  }
 
   // —— 各动作的提交函数（校验 → 下发）——
 
@@ -302,7 +241,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
             </div>
             <p className="mt-1 break-words text-sm text-muted-foreground">{lastError.message}</p>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setLastError(null)}>
+          <Button variant="ghost" size="sm" onClick={clearLastError}>
             清除
           </Button>
         </div>
@@ -720,42 +659,14 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
         </CardContent>
       </Card>
 
-      {/* —— 两阶段确认框（T4-3d，覆盖所有破坏性动作，后端下发中文影响说明）—— */}
-      <Dialog
-        open={confirmRequest !== null}
-        onOpenChange={(open) => {
-          // 关闭 = 取消：静默丢弃确认码，不发任何请求
-          if (!open) setConfirmRequest(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{confirmRequest?.title ?? "确认执行该操作？"}</DialogTitle>
-            <DialogDescription>
-              {confirmRequest?.impact ?? ""}
-              {confirmRequest?.hint ? `（${confirmRequest.hint}）` : ""}
-            </DialogDescription>
-          </DialogHeader>
-          {confirmRequest?.details?.length ? (
-            <ul className="space-y-1 rounded-lg border bg-black/[0.02] p-3 text-xs dark:bg-white/[0.04]">
-              {confirmRequest.details.map(([label, value]) => (
-                <li key={label} className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">{label}</span>
-                  <span className="break-all text-right font-medium">{value}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmRequest(null)} disabled={busy}>
-              取消
-            </Button>
-            <Button variant="destructive" onClick={confirmExecute} disabled={busy}>
-              {busy ? "下发中…" : "确认执行"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* —— 两阶段确认框（T4-3d / T3-6c 抽出共用）：覆盖所有破坏性动作，
+           后端下发中文影响说明；弹窗 UI 与孪生信息卡共用 —— */}
+      <ConfirmRequestDialog
+        confirmRequest={confirmRequest}
+        busy={busy}
+        onConfirm={confirmExecute}
+        onCancel={cancelConfirm}
+      />
     </div>
   );
 }

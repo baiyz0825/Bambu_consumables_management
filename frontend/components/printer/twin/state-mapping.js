@@ -146,6 +146,18 @@ export function hmsPulse(count, timeS) {
 }
 
 /**
+ * 拾取选中锚点的高亮色（T3-6a）：蓝色呼吸；`reduced` 时恒定亮度（静态高亮，
+ * 与 T3-5 的降级约定一致——拾取仍可用，只是不呼吸）。
+ * 每次返回新 Color，调用方按需 copy；与 `heatColor` 同构。
+ */
+const SELECT_COLOR = new THREE.Color("#0a84ff");
+
+export function selectionColor(timeS, reduced = false) {
+  const intensity = reduced ? 0.45 : 0.3 + (Math.sin(timeS * 4) * 0.5 + 0.5) * 0.35;
+  return SELECT_COLOR.clone().multiplyScalar(intensity);
+}
+
+/**
  * 层 bbox 矩形周长参数 u ∈ [0, 4) → 盘面坐标 (x, y)（顺时针绕四条边）。
  * 层内扫描沿边缘往返而不是走对角线：对角线会穿过打印件中心，观感失真。
  */

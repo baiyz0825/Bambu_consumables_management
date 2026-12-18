@@ -117,7 +117,9 @@ export function DetailRealtimePanel({
   geometry = null,
   geometryArtifactId = null,
   jobBinding = null,
-  jobBindingLoading = false
+  jobBindingLoading = false,
+  printerId = null,
+  onRefresh = null
 }) {
   const state = liveState && typeof liveState === "object" ? liveState : null;
   const hasData = Boolean(state);
@@ -181,6 +183,9 @@ export function DetailRealtimePanel({
             geometry={geometry}
             artifactId={geometryArtifactId}
             plateChangeActive={plateChangeActive}
+            // T3-6c：信息卡内 AMS 切槽需要设备 id 与成功后的状态刷新回调
+            printerId={printerId}
+            onRefresh={onRefresh}
           />
           {plateChangeActive ? (
             <div

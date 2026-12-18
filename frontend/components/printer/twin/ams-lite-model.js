@@ -17,7 +17,7 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
-import { coilStates } from "./state-mapping";
+import { coilStates, selectionColor } from "./state-mapping";
 import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
@@ -39,13 +39,16 @@ const COIL_POSITIONS = [
   [100, 118]
 ];
 
-export function AmsLiteModel({ state }) {
+export function AmsLiteModel({ state, selectedAnchor = null }) {
   const coilRefs = useRef([]);
+  // 上一帧被选中高亮涂过的材质（T3-6a）：取消选中后由下一帧 coilStates 复位
+  const selPaintedRef = useRef(new Set());
   const tw = useTwinState(state);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     // 减少动效（T3-5）：t 恒为 0 → 换料 / 故障脉冲冻结在静态相位
-    const t = prefersReducedMotion() ? 0 : performance.now() / 1000;
+    const reduced = prefersReducedMotion();
+    const t = reduced ? 0 : performance.now() / 1000;
 
     // 料卷状态：颜色 / 换料目标槽脉冲 / AMS 故障（公共映射）
     coilStates(tw, t).forEach((coil, index) => {
@@ -54,10 +57,27 @@ export function AmsLiteModel({ state }) {
       mat.emissive.copy(coil.emissive);
       mat.emissiveIntensity = coil.intensity;
     });
+
+    // —— 拾取选中高亮（T3-6a）：AMS 锚点选中时四个料盘叠一层蓝色
+    // （写在 coilStates 每帧写入之后）；reduced-motion 时为静态高亮 ——
+    const nextSel = new Set();
+    if (selectedAnchor === "ams") {
+      const sel = selectionColor(t, reduced);
+      coilRefs.current.forEach((mat) => {
+        if (!mat) return;
+        mat.emissive.copy(sel);
+        mat.emissiveIntensity = 1;
+        nextSel.add(mat);
+      });
+    }
+    selPaintedRef.current.forEach((mat) => {
+      if (!nextSel.has(mat)) mat.emissive.setRGB(0, 0, 0);
+    });
+    selPaintedRef.current = nextSel;
   });
 
   return (
-    <group position={[420, 0, -70]} scale={0.82}>
+    <group position={[420, 0, -70]} scale={0.82} userData={{ anchor: "ams" }}>
       {/* 支架立柱：放在料盘靠机器一侧，避免遮挡盘面 */}
       {[-1, 1].map((side) => (
         <mesh key={`ams-post-${side}`} position={[-70, 172, side * 166]} castShadow>
@@ -79,7 +99,7 @@ export function AmsLiteModel({ state }) {
       </mesh>
 
       {COIL_POSITIONS.map(([y, z], i) => (
-        <group key={i} position={[0, y, z]}>
+        <group key={i} position={[0, y, z]} userData={{ anchor: "ams", coilIndex: i }}>
           {/* 料盘轴心（沿 x 方向） */}
           <group rotation={[0, 0, Math.PI / 2]}>
             {/* 线材 */}

@@ -515,6 +515,10 @@ export default function Page() {
               geometryArtifactId={geometryArtifactId}
               jobBinding={jobBinding}
               jobBindingLoading={jobBindingLoading}
+              /* T3-6c：孪生信息卡 AMS 切槽走两阶段确认需要设备 id 与刷新回调
+                 （TwinView 自身无路由参数，这两个值只有本页持有，故在此透传） */
+              printerId={printerId}
+              onRefresh={refreshLatest}
             />
           </div>
         ) : (

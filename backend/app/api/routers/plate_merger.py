@@ -63,6 +63,7 @@ from app.plate_merger.models import PlateInfo
 from app.plate_merger.planner import PlateJob
 from app.plate_merger.presets import EDITABLE_FIELDS, resolve_preset
 from app.services.print_risk import RISK_SCHEMA_VERSION, build_risk_payload
+from app.services import printer_files as pf  # T4-2：从打印机 FTPS 拉取作业 3MF
 from app.services.usage_service import (
     SOURCE_EXACT,
     SOURCE_ESTIMATED,
@@ -741,59 +742,22 @@ def _analyze_source_3mf(path: Path) -> tuple[dict, dict]:
     return payload, meta
 
 
-@router.post("/artifacts")
-async def register_source_3mf(
-    file: UploadFile = File(...), db: AsyncSession = Depends(get_db)
-) -> dict:
-    """登记普通单盘切片 3MF（kind=source_3mf）为产物，侂数字孪生预览（T2-5）。
+async def _persist_source_3mf(
+    db: AsyncSession,
+    *,
+    target: Path,
+    original: str,
+    size: int,
+    payload: dict,
+    meta: dict,
+) -> MergedArtifact:
+    """source_3mf 登记的落库部分（T2-5 与 T4-2 from-printer 共用）。
 
-    与合盘产物的差别：文件不经合盘管线，原样保存在上传目录（``file_path``
-    指向上传文件），产物记录复用 ``merged_artifacts`` 表，种类记在
-    ``options_json.kind``（不新增列，读侧推断）。登记时立即解析层索引，
-    校验这是含盘 G-code 的合法 Bambu 3MF；不是 3MF / 缺模型树 /
-    缺盘 G-code 一律 422。层索引、几何随 ``GET .../layers`` /
-    ``GET .../geometry`` 走同一通路（普通 3MF 的 ``plate_changes`` 为空、
-    ``plate_count = 1``）。
-
-    T4-2 预留：未来可从打印机 cache 经 FTPS 拉取当前作业的 3MF，
-    调用同一登记逻辑（本端点 + ``_analyze_source_3mf``），用户无需手动上传。
+    同名记录允许覆盖：重新登记时重置下发状态并使层索引缓存失效。
     """
-    original = Path(file.filename or "").name
-    if not original.lower().endswith(".3mf"):
-        raise HTTPException(status_code=400, detail="只接受 .3mf 文件")
-
-    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    safe_name = re.sub(r"[^\w.\-]", "_", original)
-    target = _UPLOAD_DIR / f"{uuid4().hex[:8]}-{safe_name}"
-
-    size = 0
-    try:
-        with target.open("wb") as handle:
-            while chunk := await file.read(1 << 20):
-                size += len(chunk)
-                if size > _MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="文件超过 512MB 上限")
-                handle.write(chunk)
-    except HTTPException:
-        target.unlink(missing_ok=True)
-        raise
-    finally:
-        await file.close()
-
-    # 解析失败（非 3MF / 损坏 / 无盘 G-code）→ 删除残留文件并返回 422
-    try:
-        payload, meta = await asyncio.to_thread(_analyze_source_3mf, target)
-    except HTTPException:
-        target.unlink(missing_ok=True)
-        raise
-    except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
-        target.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail=f"3MF 解析失败：{exc}") from exc
-
     file_name = target.name
     now = datetime.now(timezone.utc)
 
-    # 同名记录允许覆盖：重新登记时重置下发状态并使层索引缓存失效
     artifact = (
         await db.execute(select(MergedArtifact).where(MergedArtifact.file_name == file_name))
     ).scalar_one_or_none()
@@ -829,13 +793,180 @@ async def register_source_3mf(
 
     await db.commit()
     # 层索引缓存无需失效：文件名带 uuid 前缀，同名记录不会对应不同文件内容
+    return artifact
 
+
+def _source_3mf_response(payload: dict, artifact: MergedArtifact) -> dict:
+    """登记结果的统一响应体（含层数快照与层索引/几何入口）。"""
     return {
         **_artifact_to_dict(artifact),
         "layer_count": payload.get("count") or 0,
         "layers_url": f"/plate-merger/artifacts/{artifact.id}/layers",
         "geometry_url": f"/plate-merger/artifacts/{artifact.id}/geometry",
     }
+
+
+@router.post("/artifacts")
+async def register_source_3mf(
+    file: UploadFile = File(...), db: AsyncSession = Depends(get_db)
+) -> dict:
+    """登记普通单盘切片 3MF（kind=source_3mf）为产物，侂数字孪生预览（T2-5）。
+
+    与合盘产物的差别：文件不经合盘管线，原样保存在上传目录（``file_path``
+    指向上传文件），产物记录复用 ``merged_artifacts`` 表，种类记在
+    ``options_json.kind``（不新增列，读侧推断）。登记时立即解析层索引，
+    校验这是含盘 G-code 的合法 Bambu 3MF；不是 3MF / 缺模型树 /
+    缺盘 G-code 一律 422。层索引、几何随 ``GET .../layers`` /
+    ``GET .../geometry`` 走同一通路（普通 3MF 的 ``plate_changes`` 为空、
+    ``plate_count = 1``）。
+
+    T4-2 已实现：从打印机拉取走 ``POST /artifacts/from-printer``，
+    调用同一登记逻辑（``_persist_source_3mf`` + ``_analyze_source_3mf``）。
+    """
+    original = Path(file.filename or "").name
+    if not original.lower().endswith(".3mf"):
+        raise HTTPException(status_code=400, detail="只接受 .3mf 文件")
+
+    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^\w.\-]", "_", original)
+    target = _UPLOAD_DIR / f"{uuid4().hex[:8]}-{safe_name}"
+
+    size = 0
+    try:
+        with target.open("wb") as handle:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="文件超过 512MB 上限")
+                handle.write(chunk)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+    # 解析失败（非 3MF / 损坏 / 无盘 G-code）→ 删除残留文件并返回 422
+    try:
+        payload, meta = await asyncio.to_thread(_analyze_source_3mf, target)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=f"3MF 解析失败：{exc}") from exc
+
+    artifact = await _persist_source_3mf(
+        db, target=target, original=original, size=size, payload=payload, meta=meta
+    )
+    return _source_3mf_response(payload, artifact)
+
+
+class FromPrinterIn(BaseModel):
+    """从打印机登记作业文件（T4-2c）的请求体。
+
+    ``path`` 缺省时自动取打印机 ``cache/`` 目录下最新的 ``.3mf``
+    （A1 系列的当前作业文件在 cache/）。
+    """
+
+    printer_id: UUID = Field(description="打印机 ID")
+    path: str | None = Field(
+        default=None,
+        description="打印机上的 3MF 路径（白名单内相对路径）；缺省自动取 cache/ 下最新 .3mf",
+    )
+
+
+def _latest_cache_3mf(printer: Printer) -> str:
+    """在打印机 ``cache/`` 里找最新的 ``.3mf``（阻塞侧）。
+
+    :raises HTTPException: 打印机上没有 .3mf → 404；FTPS 失败 → 502（在
+        端点层统一映射）。
+    """
+    with pf.PrinterFilesClient(printer) as client:
+        entries = client.list_dir("cache")
+    candidates = [
+        e
+        for e in entries
+        if e.get("type") != "dir" and str(e.get("name", "")).lower().endswith(".3mf")
+    ]
+    if not candidates:
+        raise pf.PrinterFilesError("not_found", "打印机 cache 目录下没有 .3mf 文件")
+    newest = max(candidates, key=lambda e: (e.get("mtime") or 0, e.get("size") or 0))
+    return f"cache/{newest['name']}"
+
+
+def _download_printer_3mf(printer: Printer, rel: str, target: Path) -> int:
+    """FTPS 下载打印机上的 3MF 到目标文件（阻塞侧，含大小上限）。
+
+    :returns: 下载字节数。失败时由端点层清理 ``target``。
+    """
+    with pf.printer_file_lock(str(printer.id)):
+        with pf.PrinterFilesClient(printer) as client:
+            with target.open("wb") as handle:
+                client.download(rel, dest=handle)
+    return target.stat().st_size
+
+
+@router.post("/artifacts/from-printer")
+async def register_from_printer(
+    payload: FromPrinterIn, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """从打印机拉取作业 3MF 并登记为 source_3mf（T4-2c，FTP 联动）。
+
+    只读下载 + 登记的**非破坏性**操作，不走两阶段确认；但路径同样受
+    FTPS 白名单约束（cache / model / timelapse），下载大小受
+    ``FILE_DOWNLOAD_MAX_MB`` 限制（超限 413）。请求体 ``path`` 缺省时自动
+    取 ``cache/`` 下最新的 ``.3mf``。损坏的 3MF → 422（残留文件清理）；
+    凭据（LAN Access Code）不进日志。
+    """
+    printer = await db.get(Printer, payload.printer_id)
+    if not printer:
+        raise HTTPException(status_code=404, detail="printer not found")
+
+    if payload.path:
+        try:
+            rel = pf.normalize_rel_path(payload.path)
+        except pf.PrinterFilesError as exc:
+            raise HTTPException(status_code=400, detail=exc.message) from exc
+        if not rel.lower().endswith(".3mf"):
+            raise HTTPException(status_code=400, detail="只接受 .3mf 文件")
+    else:
+        try:
+            rel = await asyncio.to_thread(_latest_cache_3mf, printer)
+        except pf.PrinterFilesError as exc:
+            raise HTTPException(
+                status_code=404 if exc.reason == "not_found" else 502, detail=exc.message
+            ) from exc
+
+    original = rel.rsplit("/", 1)[-1]
+    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^\w.\-]", "_", original)
+    target = _UPLOAD_DIR / f"{uuid4().hex[:8]}-{safe_name}"
+
+    # 下载（FTPS 失败 → 502/404/413，见 _map）；失败不留残留文件
+    try:
+        size = await asyncio.to_thread(_download_printer_3mf, printer, rel, target)
+    except pf.PrinterFilesError as exc:
+        target.unlink(missing_ok=True)
+        status = {"path": 400, "not_found": 404, "size": 413}.get(exc.reason, 502)
+        raise HTTPException(status_code=status, detail=exc.message) from exc
+    except Exception:  # noqa: BLE001 - 兜底清理
+        target.unlink(missing_ok=True)
+        raise
+
+    # 解析失败（非 3MF / 损坏 / 无盘 G-code）→ 删除残留文件并返回 422
+    try:
+        analyzed = await asyncio.to_thread(_analyze_source_3mf, target)
+    except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=f"3MF 解析失败：{exc}") from exc
+    payload_layers, meta = analyzed
+
+    artifact = await _persist_source_3mf(
+        db, target=target, original=original, size=size, payload=payload_layers, meta=meta
+    )
+    result = _source_3mf_response(payload_layers, artifact)
+    result["printer_path"] = rel
+    return result
 
 
 @router.get("/outputs")

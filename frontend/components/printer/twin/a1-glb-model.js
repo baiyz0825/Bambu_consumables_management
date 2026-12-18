@@ -26,7 +26,7 @@ import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
 import { ANCHOR_KEYS, A1_GEOMETRY, collectAnchorParts } from "./model-manifest";
-import { damp, heatColor, hmsPulse, printPose, resolveHmsAnchors } from "./state-mapping";
+import { damp, heatColor, hmsPulse, printPose, resolveHmsAnchors, selectionColor } from "./state-mapping";
 import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
@@ -47,7 +47,7 @@ function collectEmissiveMaterials(list) {
   return out;
 }
 
-export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateChangeActive = false }) {
+export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateChangeActive = false, selectedAnchor = null }) {
   const { scene } = useGLTF("/models/a1.glb");
   const tw = useTwinState(state);
 
@@ -115,6 +115,20 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
 
   // 锚点归类（契约见 model-manifest.js）
   const parts = useMemo(() => collectAnchorParts(root), [root]);
+
+  // 给锚点部件打 userData.anchor 标记（T3-6a）：raycast 命中子网格后
+  // 沿父链在 `picking.anchorFromObject` 里读这个标记，优先级高于节点名归类
+  useEffect(() => {
+    ANCHOR_KEYS.forEach((key) => {
+      parts[key].forEach((obj) => {
+        obj.userData.anchor = key;
+      });
+    });
+  }, [parts]);
+
+  // 上一帧被选中高亮涂过的材质：取消选中后要复位（选中色写在
+  // 温度 / HMS 每帧写入之后，覆盖这些材质的常规 emissive）
+  const selPaintedRef = useRef(new Set());
 
   // 记录初始位移
   const initial = useMemo(() => {
@@ -239,6 +253,22 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
       if (!nextPainted.has(m)) m.emissive.setRGB(0, 0, 0);
     });
     hmsPaintedRef.current = nextPainted;
+
+    // —— 拾取选中高亮（T3-6a）：复用上面的锚点材质分桶路径，只是换蓝
+    // 色写入（写在温度 / HMS 之后，选中色优先展示）；reduced-motion 时
+    // selectionColor 返回恒定亮度（静态高亮，拾取仍可用）——
+    const nextSel = new Set();
+    if (selectedAnchor && anchorMaterials[selectedAnchor]) {
+      const sel = selectionColor(t, reduced);
+      anchorMaterials[selectedAnchor].forEach((m) => {
+        m.emissive.copy(sel);
+        nextSel.add(m);
+      });
+    }
+    selPaintedRef.current.forEach((m) => {
+      if (!nextSel.has(m)) m.emissive.setRGB(0, 0, 0);
+    });
+    selPaintedRef.current = nextSel;
   });
 
   return (

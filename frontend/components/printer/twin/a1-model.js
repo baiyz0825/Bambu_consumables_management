@@ -32,7 +32,8 @@ import {
   hmsPulse,
   heatColor,
   HMS_MODULES,
-  printPose
+  printPose,
+  selectionColor
 } from "./state-mapping";
 import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
@@ -67,7 +68,7 @@ const COLORS = {
   metal: "#9aa1aa"
 };
 
-export function A1Model({ state, layerIndex = null, hidePart = false, plateChangeActive = false }) {
+export function A1Model({ state, layerIndex = null, hidePart = false, plateChangeActive = false, selectedAnchor = null }) {
   const gantryRef = useRef(null);
   const toolRef = useRef(null);
   const bedRef = useRef(null);
@@ -80,8 +81,11 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
   const columnMats = useRef([]);
   const beamMatRef = useRef(null);
   const toolMatRef = useRef(null);
+  const screenMatRef = useRef(null);
   const coilRefs = useRef([]);
   const partHRef = useRef(0);
+  // 上一帧被选中高亮涂过的材质（T3-6a）：取消选中后复位成黑
+  const selPaintedRef = useRef(new Set());
 
   const tw = useTwinState(state);
   const G = A1_GEOMETRY;
@@ -170,6 +174,33 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       mat.emissive.copy(coil.emissive);
       mat.emissiveIntensity = coil.intensity;
     });
+
+    // —— 拾取选中高亮（T3-6a）：按锚点取本模型的材质（与 GLB 的
+    // anchorMaterials 分桶同构），写在温度 / HMS / 料卷每帧写入之后，
+    // 选中色优先展示；reduced-motion 时为静态高亮 ——
+    const nextSel = new Set();
+    if (selectedAnchor) {
+      const anchorMats = {
+        toolhead: [toolMatRef.current, nozzleMatRef.current],
+        gantry: [beamMatRef.current, ...columnMats.current],
+        bed: [bedMatRef.current],
+        ams: [...coilRefs.current],
+        screen: [screenMatRef.current]
+      }[selectedAnchor];
+      if (Array.isArray(anchorMats) && anchorMats.length > 0) {
+        const sel = selectionColor(t, reduced);
+        anchorMats.forEach((m) => {
+          if (!m) return;
+          m.emissive.copy(sel);
+          m.emissiveIntensity = 1;
+          nextSel.add(m);
+        });
+      }
+    }
+    selPaintedRef.current.forEach((m) => {
+      if (!nextSel.has(m)) m.emissive.setRGB(0, 0, 0);
+    });
+    selPaintedRef.current = nextSel;
   });
 
   // AMS lite 4 个料盘：2 行 × 2 列，纵向拉开到盘径的 1.3 倍，避免视角上叠成一团
@@ -195,14 +226,14 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       </mesh>
 
       {/* 屏幕（右前角，倾斜） */}
-      <group position={[118, -8, 200]} rotation={[-0.42, 0, 0]}>
+      <group position={[118, -8, 200]} rotation={[-0.42, 0, 0]} userData={{ anchor: "screen" }}>
         <mesh castShadow>
           <boxGeometry args={[74, 52, 9]} />
           <meshStandardMaterial color="#d5d9df" metalness={0.2} roughness={0.5} />
         </mesh>
         <mesh position={[0, 0, 5]}>
           <boxGeometry args={[64, 42, 1.5]} />
-          <meshStandardMaterial color={COLORS.screen} emissive="#1d3a5c" emissiveIntensity={0.9} />
+          <meshStandardMaterial ref={screenMatRef} color={COLORS.screen} emissive="#1d3a5c" emissiveIntensity={0.9} />
         </mesh>
       </group>
 
@@ -236,7 +267,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       </mesh>
 
       {/* ============ 龙门（随层高升降） ============ */}
-      <group ref={gantryRef} position={[0, 40 + GANTRY_OFFSET, POST.z]}>
+      <group ref={gantryRef} position={[0, 40 + GANTRY_OFFSET, POST.z]} userData={{ anchor: "gantry" }}>
         {/* X 轴横梁 */}
         <mesh castShadow>
           <boxGeometry args={[BEAM.w, BEAM.h, BEAM.d]} />
@@ -250,7 +281,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
         </mesh>
 
         {/* 喷头组件（沿横梁走 X，向前伸出） */}
-        <group ref={toolRef} position={[0, -BEAM.h / 2 - TOOL.h / 2, 44]}>
+        <group ref={toolRef} position={[0, -BEAM.h / 2 - TOOL.h / 2, 44]} userData={{ anchor: "toolhead" }}>
           <mesh castShadow>
             <boxGeometry args={[TOOL.w, TOOL.h, TOOL.d]} />
             <meshStandardMaterial ref={toolMatRef} color={COLORS.tool} metalness={0.2} roughness={0.5} />
@@ -287,7 +318,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       </group>
 
       {/* ============ 热床（前后移动） ============ */}
-      <group ref={bedRef} position={[0, 0, 0]}>
+      <group ref={bedRef} position={[0, 0, 0]} userData={{ anchor: "bed" }}>
         {/* 床架 */}
         <mesh position={[0, -15, 0]} castShadow receiveShadow>
           <boxGeometry args={[BED_FRAME.w, BED_FRAME.h, BED_FRAME.d]} />
@@ -323,7 +354,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
       </mesh>
 
       {/* ============ AMS lite（独立落地支架） ============ */}
-      <group position={[400, 0, -70]} scale={0.82}>
+      <group position={[400, 0, -70]} scale={0.82} userData={{ anchor: "ams" }}>
         {/* 支架立柱：放在料盘靠机器一侧，避免遮挡盘面 */}
         {[-1, 1].map((side) => (
           <mesh key={`ams-post-${side}`} position={[-70, 172, side * 166]} castShadow>
@@ -345,7 +376,7 @@ export function A1Model({ state, layerIndex = null, hidePart = false, plateChang
         </mesh>
 
         {coilPositions.map(([y, z], i) => (
-          <group key={i} position={[0, y, z]}>
+          <group key={i} position={[0, y, z]} userData={{ anchor: "ams", coilIndex: i }}>
             {/* 料盘轴心（沿 x 方向） */}
             <group rotation={[0, 0, Math.PI / 2]}>
               {/* 线材 */}
