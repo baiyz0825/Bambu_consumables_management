@@ -11,6 +11,7 @@ tools/sculta/
 ├── package.json          # 独立包（不动 frontend/package.json），devDependency 锁 sculta-3d@0.4.7
 ├── package-lock.json     # 锁定构建工具链版本（可复现构建）
 ├── build.mjs             # 构建器：lint → 导出 GLB/STL → 校验（GLB 锚点契约 / STL 结构自检）
+├── check-parametric-parts.mjs # T7-3：用真实 CLI 校验参数化模板的默认/最小/最大值
 ├── diagnose.mjs          # T5-4：调用 Sculta WASM 生成几何诊断报告
 ├── diagnose-lib.mjs      # 诊断文本解析与规则（纯函数，frontend 测试直接验证）
 ├── parts-README.md       # T5-3 可打印件参数手册（建议参数/观察点/预设对照）
@@ -35,12 +36,28 @@ tools/sculta/
 cd tools/sculta
 npm install        # 安装 sculta-3d@0.4.7（WASM 版 CLI，无需 Rust 工具链）
 npm run build      # = node build.mjs：lint + 导出 + 校验，产物写入 frontend/public/models/
-npm run check      # = node build.mjs --check：只跑 lint 与已生成产物的 GLB 校验，不写产物
+npm run check      # = build.mjs --check + 参数化模板全范围真实 CLI 校验，不写产物
+npm run check:parts # 只跑 T7-3 参数化模板校验
 npm run diagnose   # = node diagnose.mjs：生成 frontend/generated/sculta-diagnostics.json
 ```
 
 构建任一环节失败（脚本语法错误、水密/退化面检查不通过、装配接触 lint 有
 findings、GLB 节点命名不符合契约）都会以非零码退出。
+
+## 参数化动态生成（T7-3）
+
+- 参数定义与固定模板位于 `backend/app/resources/sculta_parts.json`（单一事实源）：
+  7 类校准/实用件（温度塔、流量、PA、VFA、首层、料盘支架、喷嘴清理件），
+  共 8 个静态变体；动态接口只接受已登记数值参数，不接收用户脚本。
+- 后端 `GET /sculta/parts` 返回参数范围与 CLI 状态；`POST /sculta/parts/generate`
+  在独立临时目录执行 `sculta eval --strict --scene --out <tmp.stl> -`，
+  回读校验 STL 后直接返回字节，不覆盖 `frontend/public/parts/`。
+- 本机开发自动使用 `tools/sculta/node_modules/.bin/sculta`；容器镜像默认不含
+  Node/Sculta，因此动态生成默认不可用（静态 STL 不受影响），需通过
+  `SCULTA_CLI` 挂载外部 CLI。超时/并发分别由 `SCULTA_PART_TIMEOUT_S`（默认 20s）
+  与 `SCULTA_PART_MAX_CONCURRENCY`（默认 2）限制。
+- `npm run check:parts` 会对每个件的默认/全最小/全最大参数各跑一次真实 CLI
+  并校验 STL 结构、有限坐标与落床（当前 21 组）。
 
 ## 几何诊断（T5-4）
 
@@ -128,12 +145,12 @@ Sculta JS/WASM API：
 
 ## 许可评估（GPL-3.0-or-later）
 
-- **工具链**：`sculta-3d` 是 GPL-3.0-or-later。它**只作为构建期 CLI 使用**
+- **工具链**：`sculta-3d` 是 GPL-3.0-or-later。默认仅作为构建期 CLI 使用
   （本仓库仅 `tools/sculta/node_modules` 本地安装，不进入 frontend 依赖、
-  不打进应用包、不在运行时被应用代码 import）。仓库里提交的
-  `package.json`/`package-lock.json` 只是版本声明与锁定记录，不构成对 GPL
-  程序的再分发；若未来用 Docker/CI 镜像分发含 `sculta-3d` 的构建环境，则
-  构成再分发，需遵守 GPL-3（保留许可与版权声明、提供对应源码）。
+  不打包进应用镜像、不被应用代码 import）。T7-3 动态生成是可选能力：仅在
+  部署方显式提供 `SCULTA_CLI`（或本机 dev 已安装 node_modules）时，由后端
+  以外部子进程调用；若 Docker/CI 镜像分发含 `sculta-3d` 的运行环境，则构成
+  再分发，需遵守 GPL-3（保留许可与版权声明、提供对应源码）。
 - **产物**：`a1-sculta.glb` / `ams-lite-sculta.glb` 的几何由**我们自己的
   `.pipe` 脚本**（本仓库原创，非 sculta 自带素材）定义，Sculta 只是编译
   工具。按通行的「GPL 程序的普通输出不自动携带 GPL（除非输出构成对程序

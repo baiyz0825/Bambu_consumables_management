@@ -1,5 +1,6 @@
 import { PARTS_CATALOG, downloadFileName } from "../../../lib/parts-catalog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
+import ScultaPartGenerator from "../../../components/production/sculta-part-generator";
 import { ScultaDiagnosticsCard } from "../../../components/production/sculta-diagnostics-card";
 import SCULTA_DIAGNOSTICS from "../../../generated/sculta-diagnostics.json";
 
@@ -63,6 +64,8 @@ export default function PartsPage() {
           </p>
         </CardContent>
       </Card>
+
+      <ScultaPartGenerator />
 
       <ScultaDiagnosticsCard report={SCULTA_DIAGNOSTICS} />
 
@@ -149,8 +152,8 @@ export default function PartsPage() {
       ))}
 
       <p className="text-xs text-muted-foreground">
-        变体为构建期预生成（tools/sculta/scripts/parts/*.pipe）；按参数动态重新生成需要服务端
-        sculta 运行时，列为遗留项。参数手册全文见 tools/sculta/parts-README.md。
+        上方静态变体为构建期预生成（tools/sculta/scripts/parts/*.pipe）；自定义参数生成需要服务端可用的
+        Sculta CLI，容器默认只保留静态下载。参数手册全文见 tools/sculta/parts-README.md。
       </p>
     </div>
   );

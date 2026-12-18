@@ -6,6 +6,12 @@
 清单数据在 `frontend/lib/parts-catalog.js`（与本章表格同步维护，测试
 `frontend/tests/sculta-parts.test.js` 保证两边一致）。
 
+T7-3 起页面另提供「自定义参数生成」：后端按
+`backend/app/resources/sculta_parts.json` 的固定模板与数值范围校验后调用外部
+Sculta CLI，在临时目录生成 STL 并直接返回下载，不覆盖 `frontend/public/parts/`
+静态产物。本机开发自动使用仓库内 CLI；容器镜像默认不含 CLI，此时只保留静态
+下载，或由部署方通过 `SCULTA_CLI` 提供外部可执行文件。
+
 ## 打印流程（T5-3c）
 
 1. 在 `/production/parts` 下载对应 STL；
@@ -121,7 +127,23 @@
 - STL 自检：80 字节头以 `sculta` 起始 + uint32 三角数 + 50B/三角长度
   一致、三角数 > 0、顶点有限、网格最低点 z ≥ 0（打印朝向正确）；
 - 产物上限：单文件 < 2MB、合计 < 10MB（当前 8 件共 ~339KB）；
-- `node build.mjs --check` 只 lint + 校验已有产物。
+- `node build.mjs --check` 只 lint + 校验已有产物；
+- `node check-parametric-parts.mjs`（或 `npm run check:parts`）对后端参数化模板的
+  默认/全最小/全最大三组运行真实 CLI 并校验 STL（当前 7 类 × 3 = 21 组）。
+
+## 动态参数生成 API（T7-3）
+
+- `GET /sculta/parts`：返回 Sculta CLI 可用性、运行边界、7 类件的参数名/类型/
+  默认值/最小/最大值/步长；
+- `POST /sculta/parts/generate`：请求体 `{"part_id": "...", "params": {...}}`，
+  成功返回 `model/stl` 附件（`Content-Disposition` 文件名如
+  `spool-holder-custom.stl`），并带 `X-Sculta-Triangles` / `X-Sculta-Size` /
+  `X-Sculta-Elapsed` 响应头；
+- 错误：未知件 404、参数非法/越界/未知键 422、CLI 缺失 503、并发已满 409、
+  超时 504、CLI 失败或 STL 回读校验失败 502；
+- 参数只接受有限数值并做范围校验，不接受任意 `.pipe` 文本；单次默认超时 20s、
+  并发上限 2、STL 上限 5MB，均可通过环境变量配置；
+- 静态预生成件仍可直接下载，容器默认无 Sculta CLI 时接口如实返回不可用提示。
 
 ## 与 T4-6 studio_sync 的联动说明（预留）
 

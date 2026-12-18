@@ -37,6 +37,14 @@
 - 从打印机登记 3MF 时按 `printer_id + printer_path` 复用稳定产物记录；远端 size/mtime 未变时直接返回既有产物，不再重复 FTPS 下载或新增行
 - 远端内容变化时先下载到临时文件并校验 3MF，再原子替换本地文件；损坏文件返回 422 且保留上一版产物与文件，多打印机同路径互不冲突
 
+### 新增：Sculta 参数化按需生成（T7-3）
+
+- 新增 `backend/app/resources/sculta_parts.json`：7 类校准/实用件的固定 `.pipe` 模板与数值参数范围，作为后端校验、前端表单和真实 CLI 校验的单一事实源
+- 新增 `GET /sculta/parts` 与 `POST /sculta/parts/generate`：严格校验参数名/类型/范围，不接受任意脚本；在独立临时目录调用外部 Sculta CLI，回读校验 STL 头/三角数/长度/有限坐标/落床后直接返回下载，不覆盖静态 STL
+- 资源保护：默认超时 20s、并发上限 2、STL 上限 5MB（环境变量可调）；缺 CLI 返回 503，参数非法 422，并发满 409，超时 504，CLI/产物失败 502
+- `/production/parts` 增加自定义参数表单与下载；新增 `npm run check:parts` 以真实 Sculta 对默认/全最小/全最大 21 组参数做几何校验
+- 运行边界：本机开发自动使用 `tools/sculta/node_modules/.bin/sculta`，容器默认未内置 CLI 时保留静态下载或通过 `SCULTA_CLI` 提供外部工具；真机打印仍待验证 🧪
+
 ### 新增：HMS 故障诊断与采集字段扩充
 
 - collector 标准化字段 11 → 41（温度/层/风扇/灯/速度/故障/换料三要素）；`HmsError`/`HmsCleared` 事件优先于状态机

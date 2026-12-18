@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "node build.mjs --check",
+    "check": "node build.mjs --check && node check-parametric-parts.mjs",
+    "check:parts": "node check-parametric-parts.mjs",
     "diagnose": "node diagnose.mjs"
   },
   "devDependencies": {

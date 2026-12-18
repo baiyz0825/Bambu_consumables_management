@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app.api.routers import artifact_geometry, brand_prices, camera, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printer_files, printers, realtime, reports, spools, stocks, studio, trays
+from app.api.routers import artifact_geometry, brand_prices, camera, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printer_files, printers, realtime, reports, sculta_parts, spools, stocks, studio, trays
 from app.db.session import async_session_factory, init_db
 from app.schemas.common import Health
 from app.services.event_processor import EventProcessor
@@ -63,6 +63,7 @@ app.include_router(artifact_geometry.router)
 app.include_router(hms.router)
 app.include_router(controls.router)
 app.include_router(studio.router)
+app.include_router(sculta_parts.router)
 
 
 @app.get("/health", response_model=Health)

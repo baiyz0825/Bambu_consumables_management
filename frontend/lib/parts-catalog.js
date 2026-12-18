@@ -14,7 +14,7 @@
 /**
  * 校准/实用件目录。
  * category: "calibration"=校准件 / "practical"=实用件
- * variants: 预生成变体（动态重生成需服务端 sculta 运行时，属遗留项）
+ * variants: 预生成变体（T7-3 起另支持按参数动态生成，见 /sculta/parts）
  * params: 建议打印参数（与 parts-README.md「每件建议参数」一致）
  * observations: 预期观察点
  * presetHint: 与 studio 预设（GET /studio/presets?category=filament）的对照字段

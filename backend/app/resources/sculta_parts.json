@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "tool": {
+    "name": "sculta-3d",
+    "version": "0.4.7",
+    "license": "GPL-3.0-or-later"
+  },
+  "parts": [
+    {
+      "id": "temp-tower",
+      "name": "温度塔",
+      "description": "阶梯塔逐段变温打印，段数、段高与截面均可调。",
+      "params": [
+        {
+          "key": "segments",
+          "label": "段数",
+          "type": "int",
+          "default": 8,
+          "min": 3,
+          "max": 12,
+          "step": 1,
+          "unit": "段",
+          "description": "自下而上的温度段数量"
+        },
+        {
+          "key": "segment_height",
+          "label": "段高",
+          "type": "float",
+          "default": 10,
+          "min": 5,
+          "max": 20,
+          "step": 1,
+          "unit": "mm",
+          "description": "每段高度，通常每 10mm 对应一档温度"
+        },
+        {
+          "key": "width",
+          "label": "截面边长",
+          "type": "float",
+          "default": 12,
+          "min": 10,
+          "max": 30,
+          "step": 1,
+          "unit": "mm",
+          "description": "每段方形截面边长"
+        }
+      ],
+      "template": "units(\"mm\")\nsegments = {{segments}}\nsegment_height = {{segment_height}}\nwidth = {{width}}\n\ndef block(i) = box(width, width, segment_height) | move(0, (i - (segments - 1) / 2) * (width / 2), segment_height * i + segment_height / 2)\n\ntemp_tower = union([block(i) for i in range(segments)]) | pivot(\"base\")\n"
+    },
+    {
+      "id": "flow-test",
+      "name": "流量校准件",
+      "description": "单墙方块阵列，壁厚、方块数量与尺寸可按喷嘴/耗材调整。",
+      "params": [
+        {
+          "key": "count",
+          "label": "方块数量",
+          "type": "int",
+          "default": 5,
+          "min": 3,
+          "max": 7,
+          "step": 1,
+          "unit": "个",
+          "description": "沿 X 方向排列的单墙方块数量"
+        },
+        {
+          "key": "wall",
+          "label": "单墙厚度",
+          "type": "float",
+          "default": 0.45,
+          "min": 0.45,
+          "max": 0.8,
+          "step": 0.01,
+          "unit": "mm",
+          "description": "外壁设计线宽，应接近喷嘴线宽"
+        },
+        {
+          "key": "size",
+          "label": "方块边长",
+          "type": "float",
+          "default": 20,
+          "min": 15,
+          "max": 30,
+          "step": 1,
+          "unit": "mm",
+          "description": "单个方块的平面边长"
+        },
+        {
+          "key": "height",
+          "label": "方块高度",
+          "type": "float",
+          "default": 10,
+          "min": 6,
+          "max": 20,
+          "step": 1,
+          "unit": "mm",
+          "description": "单墙方块高度"
+        }
+      ],
+      "template": "units(\"mm\")\ncount = {{count}}\nwall = {{wall}}\nsize = {{size}}\nheight = {{height}}\npitch = size + 10\nplate_width = count * pitch\n\n_plate = box(plate_width, size + 14, 2) | move(0, 0, 1)\n\ndef wallcube(i) = box(size, size, height) | shell(wall, open_top=true) | move((i - (count - 1) / 2) * pitch, 0, height / 2 + 1)\n\nflow_test = union([_plate] + [wallcube(i) for i in range(count)]) | pivot(\"base\")\n"
+    },
+    {
+      "id": "pa-tower",
+      "name": "PA 回抽测试件",
+      "description": "多根分段柱按递增跨缝排列，可自定义柱数、柱径与缝隙跨度。",
+      "params": [
+        {
+          "key": "pillars",
+          "label": "柱数量",
+          "type": "int",
+          "default": 6,
+          "min": 4,
+          "max": 8,
+          "step": 1,
+          "unit": "根",
+          "description": "横向排列的分段柱数量"
+        },
+        {
+          "key": "pillar_diameter",
+          "label": "柱直径",
+          "type": "float",
+          "default": 12,
+          "min": 8,
+          "max": 16,
+          "step": 1,
+          "unit": "mm",
+          "description": "每根圆柱的直径"
+        },
+        {
+          "key": "gap_start",
+          "label": "起始跨缝",
+          "type": "float",
+          "default": 0.4,
+          "min": 0.2,
+          "max": 1,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "第一根柱的分段间隙"
+        },
+        {
+          "key": "gap_step",
+          "label": "跨缝递增",
+          "type": "float",
+          "default": 0.4,
+          "min": 0.1,
+          "max": 0.6,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "相邻柱之间递增的分段间隙"
+        },
+        {
+          "key": "segment_height",
+          "label": "段高",
+          "type": "float",
+          "default": 8,
+          "min": 5,
+          "max": 12,
+          "step": 1,
+          "unit": "mm",
+          "description": "每根柱单段高度（共 4 段）"
+        }
+      ],
+      "template": "units(\"mm\")\npillars = {{pillars}}\npillar_diameter = {{pillar_diameter}}\ngap_start = {{gap_start}}\ngap_step = {{gap_step}}\nsegment_height = {{segment_height}}\nradius = pillar_diameter / 2\npitch = pillar_diameter + 12\n\ndef pillar(i) = union([\n    cyl(radius, segment_height, segs=24) | move((i - (pillars - 1) / 2) * pitch, 0, 1 + segment_height / 2 + k * (segment_height + gap_start + i * gap_step)) for k in range(4)\n] + [\n    box(2, 2, 1 + 4 * segment_height + 3 * (gap_start + i * gap_step)) | move((i - (pillars - 1) / 2) * pitch, -radius - 0.5, (1 + 4 * segment_height + 3 * (gap_start + i * gap_step)) / 2)\n])\n\n_plate = box(pillars * pitch, pillar_diameter + 8, 2) | move(0, 0, 1)\n\npa_tower = union([_plate] + [pillar(i) for i in range(pillars)]) | pivot(\"base\")\n"
+    },
+    {
+      "id": "vfa-block",
+      "name": "VFA 振纹方块",
+      "description": "竖板与竖肋组合，板宽、板高与竖肋数量可按测试速度范围调整。",
+      "params": [
+        {
+          "key": "width",
+          "label": "竖板宽度",
+          "type": "float",
+          "default": 60,
+          "min": 40,
+          "max": 120,
+          "step": 5,
+          "unit": "mm",
+          "description": "大平面竖板的宽度"
+        },
+        {
+          "key": "height",
+          "label": "竖板高度",
+          "type": "float",
+          "default": 70,
+          "min": 30,
+          "max": 120,
+          "step": 5,
+          "unit": "mm",
+          "description": "竖板高度，也决定可分段提速的范围"
+        },
+        {
+          "key": "ribs",
+          "label": "竖肋数量",
+          "type": "int",
+          "default": 5,
+          "min": 3,
+          "max": 9,
+          "step": 1,
+          "unit": "条",
+          "description": "前后成对分布的竖肋数量"
+        }
+      ],
+      "template": "units(\"mm\")\nwidth = {{width}}\nheight = {{height}}\nribs = {{ribs}}\nrib_height = max(10, height - 20)\nspacing = (width - 8) / (ribs - 1)\nfirst_x = -((ribs - 1) / 2) * spacing\n\n_base = box(width + 10, 24, 3) | move(0, 0, 1.5)\n_wall = box(width, 6, height) | move(0, 0, height / 2 + 1)\n\ndef rib(i) = union([\n    box(2, 4, rib_height) | move(first_x + i * spacing, 2, 2 + rib_height / 2),\n    box(2, 4, rib_height) | move(first_x + i * spacing, -2, 2 + rib_height / 2)\n])\n\nvfa_block = union([_base, _wall] + [rib(i) for i in range(ribs)]) | pivot(\"base\")\n"
+    },
+    {
+      "id": "first-layer",
+      "name": "首层测试件",
+      "description": "薄盘与 5×5 标记格，盘径、厚度与标记尺寸可调。",
+      "params": [
+        {
+          "key": "diameter",
+          "label": "圆盘直径",
+          "type": "float",
+          "default": 120,
+          "min": 80,
+          "max": 200,
+          "step": 5,
+          "unit": "mm",
+          "description": "首层测试圆盘直径，应小于热床可用宽度"
+        },
+        {
+          "key": "thickness",
+          "label": "圆盘厚度",
+          "type": "float",
+          "default": 1,
+          "min": 0.8,
+          "max": 3,
+          "step": 0.2,
+          "unit": "mm",
+          "description": "薄盘高度，建议接近 1~2 层"
+        },
+        {
+          "key": "mark_size",
+          "label": "标记格边长",
+          "type": "float",
+          "default": 8,
+          "min": 4,
+          "max": 8,
+          "step": 1,
+          "unit": "mm",
+          "description": "抬起标记格的 X/Y 基准边长"
+        },
+        {
+          "key": "mark_height",
+          "label": "标记高度",
+          "type": "float",
+          "default": 0.6,
+          "min": 0.4,
+          "max": 1.2,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "标记格高出盘面的高度"
+        }
+      ],
+      "template": "units(\"mm\")\ndiameter = {{diameter}}\nthickness = {{thickness}}\nmark_size = {{mark_size}}\nmark_height = {{mark_height}}\nradius = diameter / 2\n\n_disc = cyl(radius, thickness, segs=96) | move(0, 0, thickness / 2)\n\ndef row(y) = union([box(mark_size, mark_size / 4, mark_height) | move(x, y, thickness + mark_height / 2 - 0.1) for x in [-radius / 2, -radius / 4, 0, radius / 4, radius / 2]])\n\n_marks = union([row(y) for y in [-radius / 2, -radius / 4, 0, radius / 4, radius / 2]])\n\nfirst_layer = union([_disc, _marks]) | pivot(\"base\")\n"
+    },
+    {
+      "id": "spool-holder",
+      "name": "壁挂料盘支架",
+      "description": "壁挂悬臂料盘支架，可按料盘中心孔径、悬臂长度与底板尺寸定制。",
+      "params": [
+        {
+          "key": "spool_hole",
+          "label": "料盘中心孔径",
+          "type": "float",
+          "default": 61,
+          "min": 50,
+          "max": 80,
+          "step": 1,
+          "unit": "mm",
+          "description": "料盘中心孔直径，轴径自动取孔径减 5mm"
+        },
+        {
+          "key": "arm_length",
+          "label": "悬臂轴长度",
+          "type": "float",
+          "default": 85,
+          "min": 60,
+          "max": 120,
+          "step": 5,
+          "unit": "mm",
+          "description": "悬臂轴伸出长度，需大于料盘厚度"
+        },
+        {
+          "key": "base_width",
+          "label": "底板宽度",
+          "type": "float",
+          "default": 90,
+          "min": 70,
+          "max": 120,
+          "step": 5,
+          "unit": "mm",
+          "description": "墙面固定底板宽度"
+        },
+        {
+          "key": "base_height",
+          "label": "底板高度",
+          "type": "float",
+          "default": 70,
+          "min": 60,
+          "max": 100,
+          "step": 5,
+          "unit": "mm",
+          "description": "墙面固定底板高度"
+        }
+      ],
+      "template": "units(\"mm\")\nspool_hole = {{spool_hole}}\narm_length = {{arm_length}}\nbase_width = {{base_width}}\nbase_height = {{base_height}}\naxle_diameter = spool_hole - 5\nflange_diameter = spool_hole + 7\nhole_dx = base_width / 2 - 10\nhole_dy = base_height / 2 - 10\n\n_base = box(base_width, base_height, 8)\n    | cut(cyl(2.6, 30), at=(-hole_dx, -hole_dy, 0))\n    | cut(cyl(2.6, 30), at=(hole_dx, -hole_dy, 0))\n    | cut(cyl(2.6, 30), at=(-hole_dx, hole_dy, 0))\n    | cut(cyl(2.6, 30), at=(hole_dx, hole_dy, 0))\n    | move(0, 0, 4)\n_post = box(14, base_height, 130) | move(0, 0, 69)\n_axle = cyl(axle_diameter / 2, arm_length, segs=32, axis=y) | move(0, base_height / 2 - 5 + arm_length / 2, 110)\n_flange = cyl(flange_diameter / 2, 5, segs=32, axis=y) | move(0, base_height / 2 - 5 + arm_length + 2.5, 110)\n\nspool_holder = union([_base, _post, _axle, _flange]) | pivot(\"base\")\n"
+    },
+    {
+      "id": "nozzle-dock",
+      "name": "喷嘴清理件",
+      "description": "清理针孔与喷嘴暂存槽组合，可按通针直径、喷嘴直径与槽深调整。",
+      "params": [
+        {
+          "key": "needle_hole",
+          "label": "清理针孔径",
+          "type": "float",
+          "default": 1.6,
+          "min": 1,
+          "max": 2.4,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "6×2 阵列通孔的直径"
+        },
+        {
+          "key": "nozzle_diameter",
+          "label": "喷嘴槽直径",
+          "type": "float",
+          "default": 15.2,
+          "min": 10,
+          "max": 16,
+          "step": 0.2,
+          "unit": "mm",
+          "description": "3 个喷嘴暂存圆槽的直径"
+        },
+        {
+          "key": "slot_depth",
+          "label": "喷嘴槽深度",
+          "type": "float",
+          "default": 11,
+          "min": 5,
+          "max": 12,
+          "step": 1,
+          "unit": "mm",
+          "description": "喷嘴槽深度，底部自动保留 3mm"
+        }
+      ],
+      "template": "units(\"mm\")\nneedle_hole = {{needle_hole}}\nnozzle_diameter = {{nozzle_diameter}}\nslot_depth = {{slot_depth}}\nwidth = max(50, nozzle_diameter * 3 + 12)\nheight = slot_depth + 3\n\n_dock = box(width, 40, height) | move(0, 0, height / 2)\n\ndef needle_x(i) = (i - 5 / 2) * 5\ndef slot_x(i) = (i - 1) * (width / 3)\n\n_dock = _dock\n    | cut(cyl(needle_hole / 2, height + 4), at=[(needle_x(c), -12, height / 2) for c in range(6)])\n    | cut(cyl(needle_hole / 2, height + 4), at=[(needle_x(c), -6, height / 2) for c in range(6)])\n    | cut(cyl(nozzle_diameter / 2, slot_depth + 1), at=[(slot_x(i), 10, height - slot_depth / 2 + 0.5) for i in range(3)])\n\nnozzle_dock = _dock\n"
+    }
+  ]
+}
