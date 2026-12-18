@@ -29,8 +29,22 @@ from app.db import models  # noqa: F401  注册模型到 Base.metadata
 from app.db.models.normalized_event import NormalizedEvent
 from app.db.models.printer import Printer
 from app.schemas.realtime import build_realtime_status, compute_freshness
+from app.services.event_bus import PrinterEventBus
 
 UTC = timezone.utc
+
+
+def _bind_bus(monkeypatch: pytest.MonkeyPatch, maker: async_sessionmaker) -> PrinterEventBus:
+    """T1-4：把 realtime 路由的模块级事件总线替换为绑定内存库的实例。
+
+    否则 watcher 会用应用级 ``async_session_factory`` 去轮询真实
+    ``data/consumables.db``。
+    """
+    import app.api.routers.realtime as rt
+
+    bus = PrinterEventBus(session_factory=maker, interval_s=0.05)
+    monkeypatch.setattr(rt, "bus", bus)
+    return bus
 
 
 # ---------------------------------------------------------------------------
@@ -299,13 +313,14 @@ class TestSSEEndpoints:
         await session.commit()
         return printer, printer_no_event, event
 
-    def test_printer_sse_first_frame(self) -> None:
+    def test_printer_sse_first_frame(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def scenario() -> dict:
             engine = self._make_engine()
             try:
                 async with engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
                 maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+                _bind_bus(monkeypatch, maker)
                 async with maker() as session:
                     printer, _no_event, _ev = await self._seed(session)
                     from app.api.routers.realtime import sse_printer
@@ -338,13 +353,14 @@ class TestSSEEndpoints:
         assert payload["age_s"] is not None and payload["age_s"] > 0
         assert payload["stale"] is True  # 2020 年的旧事件，相对真实 now 必然超阈值
 
-    def test_printers_list_first_frame(self) -> None:
+    def test_printers_list_first_frame(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def scenario() -> dict:
             engine = self._make_engine()
             try:
                 async with engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
                 maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+                _bind_bus(monkeypatch, maker)
                 async with maker() as session:
                     printer, printer_no_event, _ev = await self._seed(session)
                     from app.api.routers.realtime import sse_printers
@@ -390,6 +406,7 @@ class TestSSEEndpoints:
                 async with engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
                 maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+                _bind_bus(monkeypatch, maker)
                 async with maker() as session:
                     printer, _no_event, _ev = await self._seed(session)
                     from app.api.routers.realtime import sse_printer

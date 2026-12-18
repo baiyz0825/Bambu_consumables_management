@@ -44,7 +44,12 @@ const MODEL_IMPLEMENTATIONS = {
  * - 两者都缺 → 沿用示意方块（标注「示意」）。
  *
  * `plateChangeActive`（T3-4，可选）：当前层落在换盘层时由面板传入，
- * 仅在容器左上角渲染一个脉冲角标做轻量视觉反馈，不改动模型内部动画。
+ * 除容器左上角的脉冲角标外，还会下发给模型做「喷头移向 AMS 侧」的示意位。
+ *
+ * 喷头位置估算角标（T3-3）：A1 固件不回传喷头坐标——
+ * - 有层索引且层号有效 → 角标「喷头位置为层内估算」（层 bbox 内受限扫描）；
+ * - 无层索引但打印中/暂停 → 角标「喷头位置未知（按进度估算高度）」；
+ * - 其余情况不显示（喷头在待机位，无位置可估）。
  */
 export function TwinView({
   state,
@@ -56,6 +61,15 @@ export function TwinView({
 }) {
   const entry = resolveModelEntry(printerModel);
   const impl = MODEL_IMPLEMENTATIONS[entry.id] ?? MODEL_IMPLEMENTATIONS.a1;
+
+  // 喷头位置可信度（T3-3）：决定右下角估算角标的有无与文案
+  const rows = Array.isArray(layerIndex?.layers) ? layerIndex.layers : [];
+  const layerNum = Number(state?.layer_num);
+  const poseFromLayerIndex = rows.length > 0 && Number.isFinite(layerNum) && layerNum >= 1;
+  const printActive = ["RUNNING", "PAUSE", "PAUSED"].includes(
+    String(state?.gcode_state ?? "").trim().toUpperCase()
+  );
+  const poseUnknown = !poseFromLayerIndex && printActive;
 
   const geometryReady = Boolean(
     geometry && Array.isArray(geometry.objects) && geometry.objects.length > 0
@@ -121,16 +135,33 @@ export function TwinView({
 
         {usingGlb ? (
           <ModelBoundary
-            fallback={<ProceduralModel state={state} layerIndex={layerIndex} hidePart={geometryReady} />}
+            fallback={
+              <ProceduralModel
+                state={state}
+                layerIndex={layerIndex}
+                hidePart={geometryReady}
+                plateChangeActive={plateChangeActive}
+              />
+            }
             onError={() => setMode("procedural")}
           >
             <Suspense fallback={null}>
-              <GlbModel state={state} layerIndex={layerIndex} hidePart={geometryReady} />
+              <GlbModel
+                state={state}
+                layerIndex={layerIndex}
+                hidePart={geometryReady}
+                plateChangeActive={plateChangeActive}
+              />
               {AccessoryModel ? <AccessoryModel state={state} /> : null}
             </Suspense>
           </ModelBoundary>
         ) : (
-          <ProceduralModel state={state} layerIndex={layerIndex} hidePart={geometryReady} />
+          <ProceduralModel
+            state={state}
+            layerIndex={layerIndex}
+            hidePart={geometryReady}
+            plateChangeActive={plateChangeActive}
+          />
         )}
 
         {geometryReady ? <PrintedObject geometry={geometry} layerIndex={layerIndex} state={state} /> : null}
@@ -155,6 +186,11 @@ export function TwinView({
       <div className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-slate-500/80 dark:text-white/45">
         拖拽旋转 · 滚轮缩放
       </div>
+      {poseFromLayerIndex || poseUnknown ? (
+        <div className="pointer-events-none absolute bottom-2 right-3 rounded-full bg-slate-900/5 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-900/10 dark:bg-white/10 dark:text-white/70 dark:ring-white/10">
+          {poseFromLayerIndex ? "喷头位置为层内估算" : "喷头位置未知（按进度估算高度）"}
+        </div>
+      ) : null}
       {plateChangeActive ? (
         <div className="pointer-events-none absolute left-3 top-2 flex animate-pulse items-center gap-1.5 rounded-full bg-[#0071e3] px-2.5 py-1 text-[11px] font-medium text-white shadow-sm dark:bg-[#0a84ff]">
           <span className="relative flex h-1.5 w-1.5">

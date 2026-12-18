@@ -66,7 +66,7 @@ const COLORS = {
   metal: "#9aa1aa"
 };
 
-export function A1Model({ state, layerIndex = null, hidePart = false }) {
+export function A1Model({ state, layerIndex = null, hidePart = false, plateChangeActive = false }) {
   const gantryRef = useRef(null);
   const toolRef = useRef(null);
   const bedRef = useRef(null);
@@ -94,8 +94,8 @@ export function A1Model({ state, layerIndex = null, hidePart = false }) {
     const dt = Math.min(delta, 0.05);
     const t = performance.now() / 1000;
 
-    // —— 层进度 → 位姿（公共映射）——
-    const pose = printPose(tw, layerIndex, t);
+    // —— 层进度 → 位姿（公共映射；换盘层时喷头示意移向 AMS 侧）——
+    const pose = printPose(tw, layerIndex, t, { plateChange: plateChangeActive });
 
     // —— 阻尼跟随 ——
     if (gantryRef.current) {

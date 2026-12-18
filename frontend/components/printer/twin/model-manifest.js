@@ -6,7 +6,7 @@
  * - 锚点契约：`toolhead / gantry / bed / ams / screen` 五类部件
  *   - GLB 侧：节点名关键词匹配规则（`ANCHOR_CONTRACT[key].glb`）
  *   - 参数化侧：模型内部用同名锚点组织部件（ref / 材质 ref）
- * - 尺寸常量：构建体积、归一化高度、床坐标原点、摆动行程
+ * - 尺寸常量：构建体积、归一化高度、床坐标原点、待机位与层内扫描速率
  *
  * 接入新机型（如 T5-1 Sculta 资产管线）时：
  * 1. 在 `MODEL_REGISTRY` 增加条目（`id` 用于 `printer.model` 模糊匹配）；
@@ -99,9 +99,16 @@ export const A1_GEOMETRY = {
   /** 热床 / 龙门行程（由构建体积推出） */
   bedTravelMM: 256,
   gantryTravelMM: 256,
-  /** 空闲摆动（无层索引时的估算动画）：喷头 X 与热床 Y 的正弦摆动 */
-  idleSway: { toolX: { amp: 82, freq: 1.15 }, bedY: { amp: 54, freq: 0.72 } },
-  /** 空闲层高范围：10 + clamped * (buildVolume - 30) */
+  /**
+   * 待机位（T3-3）：空闲 / 完成 / 失败时喷头停横梁左端、热床退到前侧、
+   * 龙门降到低位静止。A1 固件不回传坐标，此为约定俗成的示意停靠位。
+   */
+  standbyPose: { toolX: -96, bedY: 90, layerZ: 40 },
+  /** 换盘示意位（T3-4 联动）：喷头移向 AMS / 清料一侧（+X，AMS 挂右侧） */
+  plateChangePose: { toolX: 128 },
+  /** 层内扫描速率（T3-3）：沿层 bbox 边缘往返，周长参数 u 的角速度（段/秒） */
+  sweepRate: 0.5,
+  /** 无层索引时的估算层高范围：10 + clamped * (buildVolume - 30) */
   idleLayerZ: { min: 10, margin: 30 },
   /** 打印件方块几何高度（材质按 scale.y = h/200 生长） */
   partBlockHeight: 200,

@@ -30,7 +30,7 @@ import { useTwinState } from "./use-twin-state";
 
 const TARGET_HEIGHT_MM = A1_GEOMETRY.printerHeightMM;
 
-export function A1GlbModel({ state, layerIndex = null, hidePart = false }) {
+export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateChangeActive = false }) {
   const { scene } = useGLTF("/models/a1.glb");
   const tw = useTwinState(state);
 
@@ -134,8 +134,8 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false }) {
     const dt = Math.min(delta, 0.05);
     const t = performance.now() / 1000;
 
-    // —— 层进度 → 位姿（公共映射）——
-    const pose = printPose(tw, layerIndex, t);
+    // —— 层进度 → 位姿（公共映射；换盘层时喷头示意移向 AMS 侧）——
+    const pose = printPose(tw, layerIndex, t, { plateChange: plateChangeActive });
 
     // GLB 部件有建模零位：以首帧目标为零点做增量位移，避免瞬移
     if (zeroY.current === null) zeroY.current = pose.layerZ;

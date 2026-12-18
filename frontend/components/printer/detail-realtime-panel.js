@@ -179,12 +179,12 @@ export function DetailRealtimePanel({
             {geometry && Array.isArray(geometry.objects) && geometry.objects.length > 0
               ? `打印件为产物 3MF 的真实网格${geometry.truncated ? "（超大模型已按上限截断）" : ""}，随层数逐层生长。`
               : layerIndex
-                ? `喷嘴位置来自 G-code 层索引（${layerIndex.count} 层${layerSource ? ` · ${layerSource}` : ""}），层内为匀速插值；打印件为示意方块。`
+                ? `喷头位置来自 G-code 层索引（${layerIndex.count} 层${layerSource ? ` · ${layerSource}` : ""}）：层内沿层截面边缘往返扫描，为估算示意（固件不回传真实坐标）；打印件为示意方块。`
                 : jobBindingLoading
                   ? "正在按当前打印任务匹配合盘产物…"
                   : jobBinding && !jobBinding.matched && jobBinding.reason
                     ? `未匹配到当前打印任务的产物：${jobBinding.reason}`
-                    : "未匹配到合盘产物，喷嘴位置为估算摆动。合盘并下发后会自动使用层索引与真实几何。"}
+                    : "未匹配到合盘产物：固件不回传喷头坐标，水平位置未知（停在待机位），仅按打印进度估算高度。合盘并下发后会自动使用层索引与真实几何。"}
           </p>
           {state?.hms?.length ? (
             <p className="mt-1 text-xs text-[#ff3b30]">

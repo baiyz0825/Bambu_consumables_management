@@ -111,35 +111,123 @@ export function hmsPulse(count, timeS) {
 }
 
 /**
- * 层进度 → 打印位姿（喷头 Z / 喷头 X / 热床 Y / 打印件高度，单位 mm）。
- *
- * - 有层索引（合盘产物）且 layer 有效：取当前层 bbox，层内沿对角线匀速插值
- *   （刻意取舍：没有逐条轨迹，按时间扫过层截面比悬停中心更接近真实观感）；
- * - 无层索引：层高按总进度推算，喷头/热床做正弦摆动示意打印中。
+ * 层 bbox 矩形周长参数 u ∈ [0, 4) → 盘面坐标 (x, y)（顺时针绕四条边）。
+ * 层内扫描沿边缘往返而不是走对角线：对角线会穿过打印件中心，观感失真。
  */
-export function printPose(tw, layerIndex, timeS) {
+function perimeterPoint(x0, x1, y0, y1, u) {
+  const span = ((u % 4) + 4) % 4;
+  const seg = Math.min(3, Math.floor(span));
+  const f = span - seg;
+  if (seg === 0) return [x0 + (x1 - x0) * f, y0];
+  if (seg === 1) return [x1, y0 + (y1 - y0) * f];
+  if (seg === 2) return [x1 - (x1 - x0) * f, y1];
+  return [x0, y1 - (y1 - y0) * f];
+}
+
+/**
+ * 层内扫描相位（模块级缓存）：仅打印中推进，暂停 / 换盘时冻结在当前值，
+ * 使「暂停保持当前位置静止」成立；页面在暂停中打开时从起点开始，可接受。
+ */
+let sweepU = 0;
+
+/**
+ * 层进度 → 打印位姿（喷头 X / 龙门 Z / 热床 Y / 打印件高度，单位 mm）。
+ *
+ * A1 固件不回传喷头坐标，以下全部是**估算示意**，UI 需明示（见 twin-view 角标）：
+ *
+ * - 有层索引且层号有效：取当前层 bbox，打印中沿层截面**边缘往返**扫描
+ *   （`sweepRate` 控制速度，三角波往返、不突跳回起点）；层切换时由模型侧
+ *   damp 平滑过渡到新 bbox；暂停冻结扫描位；完成 / 失败 / 空闲回待机位；
+ * - 换盘层（`options.plateChange`，T3-4 传入）：喷头示意移向 AMS/清料侧，
+ *   龙门与热床保持不动；
+ * - 无层号但有进度：只做层高方向的粗略估算（层索引存在时按进度比例取层行，
+ *   否则按 progress 百分比推算 Z），XY 静止在待机位——不再做无依据的正弦晃动；
+ * - 无进度：整体待机位静止。
+ *
+ * 返回 `{ fromIndex, running, layerZ, toolX, bedY, partH }`；
+ * 坐标换算：toolX = 盘面 x - 床中心，bedY = -(盘面 y - 床中心)（three.z = -打印 Y）。
+ */
+export function printPose(tw, layerIndex, timeS, options = {}) {
   const G = A1_GEOMETRY;
-  const rows = layerIndex?.layers ?? null;
-  if (rows && rows.length > 0 && tw.layer !== null) {
+  const S = G.standbyPose;
+  const rows = Array.isArray(layerIndex?.layers) ? layerIndex.layers : [];
+  const plateChange = Boolean(options.plateChange);
+
+  // —— 有层索引且当前层号有效：层 bbox 内受限扫描 ——
+  if (rows.length > 0 && tw.layer !== null) {
     const row = rows[Math.max(1, Math.min(rows.length, Math.round(tw.layer))) - 1];
-    const fraction = tw.running ? (timeS * 0.35) % 1 : 0.5;
-    const printX = row[1] + (row[2] - row[1]) * fraction;
-    const printY = row[3] + (row[4] - row[3]) * fraction;
+    const partHeight = row[0];
+
+    if (plateChange || tw.phase === "paused") {
+      // 暂停：冻结在当前扫描位置；换盘：喷头移向 AMS/清料一侧示意
+      const [px, py] = perimeterPoint(row[1], row[2], row[3], row[4], sweepU);
+      return {
+        fromIndex: true,
+        running: false,
+        layerZ: partHeight,
+        toolX: plateChange ? G.plateChangePose.toolX : px - G.bedCenter,
+        bedY: plateChange ? 0 : -(py - G.bedCenter),
+        partH: partHeight
+      };
+    }
+
+    if (tw.running) {
+      // 打印中：沿层截面边缘往返（三角波 0→4→0，避免每圈瞬移回起点）
+      const cyc = (timeS * G.sweepRate) % 2;
+      sweepU = (cyc < 1 ? cyc : 2 - cyc) * 4;
+      const [px, py] = perimeterPoint(row[1], row[2], row[3], row[4], sweepU);
+      return {
+        fromIndex: true,
+        running: true,
+        layerZ: partHeight,
+        toolX: px - G.bedCenter,
+        bedY: -(py - G.bedCenter),
+        partH: partHeight
+      };
+    }
+
+    // 完成 / 失败 / 空闲：喷头与热床回待机位，打印件保持完整高度
     return {
       fromIndex: true,
-      running: tw.running,
-      layerZ: row[0],
-      toolX: printX - G.bedCenter,
-      bedY: -(printY - G.bedCenter),
-      partH: row[0]
+      running: false,
+      layerZ: S.layerZ,
+      toolX: S.toolX,
+      bedY: S.bedY,
+      partH: partHeight
     };
   }
+
+  // —— 无层号但有进度：只估算层高，XY 停在待机位（诚实展示：位置未知）——
+  if (rows.length > 0 && tw.clamped > 0) {
+    // 层索引存在时按进度比例取层行，Z 估算与 printed-object 的裁剪高度一致
+    const index = Math.max(0, Math.min(rows.length - 1, Math.round(tw.clamped * rows.length) - 1));
+    return {
+      fromIndex: false,
+      running: tw.running,
+      layerZ: rows[index][0],
+      toolX: plateChange ? G.plateChangePose.toolX : S.toolX,
+      bedY: plateChange ? 0 : S.bedY,
+      partH: rows[index][0]
+    };
+  }
+  if (tw.clamped > 0) {
+    return {
+      fromIndex: false,
+      running: tw.running,
+      layerZ: G.idleLayerZ.min + tw.clamped * (G.buildVolume - G.idleLayerZ.margin),
+      toolX: plateChange ? G.plateChangePose.toolX : S.toolX,
+      bedY: plateChange ? 0 : S.bedY,
+      partH: tw.clamped * G.partBlockHeight
+    };
+  }
+
+  // —— 无进度：整体待机位静止 ——
   return {
     fromIndex: false,
     running: tw.running,
-    layerZ: G.idleLayerZ.min + tw.clamped * (G.buildVolume - G.idleLayerZ.margin),
-    toolX: tw.running ? Math.sin(timeS * G.idleSway.toolX.freq) * G.idleSway.toolX.amp : 0,
-    bedY: tw.running ? Math.sin(timeS * G.idleSway.bedY.freq) * G.idleSway.bedY.amp : 0,
+    layerZ: S.layerZ,
+    toolX: plateChange ? G.plateChangePose.toolX : S.toolX,
+    bedY: plateChange ? 0 : S.bedY,
     partH: tw.clamped * G.partBlockHeight
   };
 }

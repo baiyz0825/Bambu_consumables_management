@@ -41,5 +41,9 @@ class Settings(BaseSettings):
     """实时接口新鲜度阈值（秒）：事件 ``read_at`` 距今超过该值视为 ``stale``。
     环境变量 ``STALE_THRESHOLD_S`` 可覆盖。"""
 
+    sse_watch_interval_s: float = 0.2
+    """SSE 事件总线（T1-4）watcher 轮询"最新 normalized event id"的间隔（秒）。
+    仅在有 SSE 订阅者时运行；环境变量 ``SSE_WATCH_INTERVAL_S`` 可覆盖。"""
+
 
 settings = Settings()
