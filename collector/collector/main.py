@@ -41,6 +41,7 @@ from collector.db.models.normalized_event import NormalizedEvent
 from collector.db.models.printer import Printer
 from collector.db.models.raw_event import RawEvent
 from collector.db.session import async_session_factory
+from collector.state_merger import PrinterStateMerger
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -68,6 +69,14 @@ class IngestItem:
     topic: str
     payload_bytes: bytes
     received_at: datetime
+    # —— 全量+增量状态合并（state_merger）——
+    # merged_payload: 合并后的完整快照；None 表示未经过合并（解析失败 / 无 print 字段），
+    #                 此时 ingest_loop 回退为对原始 payload 归一化（旧行为）。
+    # is_full_snapshot: 本次报文是否为全量快照（msg == 0 或缺省）。
+    # merge_applied: False = 增量被 sequence_id 去重丢弃，只写 raw_events、不写 normalized_events。
+    merged_payload: dict | None = None
+    is_full_snapshot: bool = False
+    merge_applied: bool = True
 
 
 class PrinterWatcher:
@@ -93,6 +102,8 @@ class PrinterWatcher:
         self._stop = threading.Event()
         self._lan_backoff_until = 0.0
         self._mode = "lan"
+        # 每台打印机一份合并状态：全量快照 + 增量深合并，归一化基于合并快照
+        self._merger = PrinterStateMerger()
 
     def stop(self) -> None:
         self._stop.set()
@@ -156,6 +167,9 @@ class PrinterWatcher:
             self.topic_request,
             orjson.dumps({"pushing": {"sequence_id": "0", "command": "pushall", "version": 1, "push_target": 1}}),
         )
+        # 连接 / 重连成功：清空合并状态，等 pushall 全量快照重建（避免旧会话的
+        # 增量 sequence_id 跟踪把新的全量后的增量误判为重复）
+        self._merger.reset()
         self._mark_link("lan" if self._mode == "lan" else "cloud")
 
     def _on_disconnect(
@@ -170,12 +184,30 @@ class PrinterWatcher:
         logger.warning("mqtt disconnected serial=%s reason=%s", self.printer.serial, reason_code)
 
     def _on_message(self, client: mqtt.Client, userdata: Any, msg: mqtt.MQTTMessage) -> None:
-        # callback 在 paho 线程内执行：用 loop.call_soon_threadsafe 安全入队
+        # callback 在 paho 线程内执行：用 loop.call_soon_threadsafe 安全入队。
+        # 同一 client 的回调串行执行，merger 状态无需加锁。
+        merged_payload: dict | None = None
+        is_full_snapshot = False
+        merge_applied = True
+        try:
+            payload = orjson.loads(msg.payload)
+            if isinstance(payload, dict):
+                result = self._merger.merge(payload)
+                merged_payload = result.snapshot
+                is_full_snapshot = result.is_full
+                merge_applied = result.applied
+        except Exception:
+            # 解析失败：按原流程入队，由 ingest_loop 记 raw_events（normalized 忽略）
+            logger.debug("failed to parse mqtt payload serial=%s", self.printer.serial)
+
         item = IngestItem(
             printer_id=self.printer.id,
             topic=msg.topic,
             payload_bytes=bytes(msg.payload),
             received_at=_utcnow(),
+            merged_payload=merged_payload,
+            is_full_snapshot=is_full_snapshot,
+            merge_applied=merge_applied,
         )
 
         def _put_nowait() -> None:
@@ -775,7 +807,21 @@ async def ingest_loop(ingest_q: "asyncio.Queue[IngestItem]") -> None:
             # 无法解析则也存 raw_events（以字符串形式），但 normalized 忽略
             payload = {"_raw": item.payload_bytes.decode("utf-8", errors="replace")}
 
-        normalized_data = _normalize_event_from_payload(payload) if isinstance(payload, dict) else None
+        # 归一化数据源：优先用 watcher 侧合并后的完整快照（增量报文字段不完整）；
+        # 未经过合并（解析失败 / 无 print 字段）时回退为对原始 payload 归一化（旧行为）。
+        if not item.merge_applied:
+            # 增量被 sequence_id 去重丢弃：只写 raw_events，不产生重复无意义事件
+            normalized_data = None
+        elif item.merged_payload is not None:
+            normalized_data = _normalize_event_from_payload(item.merged_payload)
+        elif isinstance(payload, dict):
+            normalized_data = _normalize_event_from_payload(payload)
+        else:
+            normalized_data = None
+        if normalized_data is not None and item.merged_payload is not None:
+            # 事件模型未新增列（schema 与 backend 对齐，加列需要迁移），标记写入 data_json：
+            # 无 schema 变更、对旧消费者无害。
+            normalized_data["is_full_snapshot"] = item.is_full_snapshot
 
         async with async_session_factory() as session:
             raw = RawEvent(
