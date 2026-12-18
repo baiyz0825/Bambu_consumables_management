@@ -5,6 +5,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,7 +18,13 @@ from app.db.models.merged_artifact import MergedArtifact
 from app.db.models.normalized_event import NormalizedEvent
 from app.db.models.print_job import PrintJob
 from app.db.models.tray_mapping import TrayMapping
+from app.services.job_binding import match_artifact
 from app.services.stock_service import apply_stock_delta
+from app.services.usage_service import (
+    SOURCE_SLICE_EXACT,
+    SOURCE_SLICE_EXACT_CANCEL,
+    exact_usage_to_trays,
+)
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -432,6 +439,360 @@ def _extract_progress_pct(data: dict, snap: dict | None = None) -> float | None:
         if 100.0 < fv <= 10000.0:
             return fv / 100.0
     return None
+
+
+def _artifact_kind(artifact: MergedArtifact) -> str:
+    """从 ``options_json.kind`` 读取产物种类；缺省按合盘产物处理。"""
+    options = artifact.options_json if isinstance(artifact.options_json, dict) else {}
+    kind = options.get("kind")
+    return kind if isinstance(kind, str) and kind.strip() else "merged"
+
+
+async def _resolve_artifact_for_settlement(
+    session: AsyncSession,
+    *,
+    printer_id: uuid.UUID,
+    job: PrintJob,
+    data: dict,
+) -> MergedArtifact | None:
+    """在结算时定位当前任务对应的产物，并尽量回填 ``job_id``。
+
+    查找顺序：既有 ``job_id`` 关联 → ``gcode_file`` / ``subtask_name`` 通过
+    T2-4 ``match_artifact`` 匹配同一打印机下待关联的已下发/打印中产物。
+    回填失败不能阻断结算，异常交给调用方兜底。
+    """
+    try:
+        artifact = (
+            await session.execute(
+                select(MergedArtifact)
+                .where(MergedArtifact.job_id == job.id)
+                .order_by(MergedArtifact.created_at.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+        if artifact is not None:
+            return artifact
+
+        gcode_file = data.get("gcode_file") or job.file_name
+        subtask_name = data.get("subtask_name")
+        if not gcode_file and not subtask_name:
+            return None
+
+        rows = (
+            await session.execute(
+                select(MergedArtifact).where(
+                    MergedArtifact.printer_id == printer_id,
+                    MergedArtifact.job_id.is_(None),
+                    MergedArtifact.status.in_(["dispatched", "printing"]),
+                )
+            )
+        ).scalars().all()
+        if not rows:
+            return None
+
+        by_id = {str(row.id): row for row in rows}
+        candidates = [
+            {
+                "id": str(row.id),
+                "file_name": row.file_name,
+                "sources": row.sources_json if isinstance(row.sources_json, list) else [],
+                "printer_id": str(row.printer_id) if row.printer_id else None,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ]
+        result = match_artifact(
+            gcode_file if isinstance(gcode_file, str) else None,
+            subtask_name if isinstance(subtask_name, str) else None,
+            candidates,
+            printer_id=str(printer_id),
+        )
+        if not result.get("matched"):
+            return None
+        matched = by_id.get(str(result.get("artifact_id")))
+        if matched is None:
+            return None
+        matched.job_id = job.id
+        if matched.status == "dispatched":
+            matched.status = "printing"
+        matched.updated_at = _utcnow()
+        return matched
+    except Exception:
+        logger.debug("结算产物匹配跳过（不影响扣料）", exc_info=True)
+        return None
+
+
+def _exact_settlement_confidence(matched_by: str | None) -> str:
+    if matched_by == "unique_partial_material_color":
+        return "medium"
+    return "high"
+
+
+async def _release_reservations_for_exact(
+    session: AsyncSession,
+    *,
+    job: PrintJob,
+    snap: dict,
+) -> bool:
+    """在精确结算前释放已有预留，返回本次是否实际写过释放流水。"""
+    reserved_by_tray = snap.get("reserved_by_tray") if isinstance(snap.get("reserved_by_tray"), dict) else {}
+    reserved_stock_by_tray = (
+        snap.get("reserved_stock_by_tray")
+        if isinstance(snap.get("reserved_stock_by_tray"), dict)
+        else {}
+    )
+    released_any = False
+
+    for tid_s, grams_res in reserved_by_tray.items():
+        try:
+            tid = int(tid_s)
+        except (TypeError, ValueError):
+            continue
+        try:
+            stock_uuid = uuid.UUID(str(reserved_stock_by_tray.get(str(tid), "")))
+        except (TypeError, ValueError):
+            continue
+        try:
+            grams_i = int(float(grams_res))
+        except (TypeError, ValueError):
+            grams_i = 0
+        if grams_i <= 0:
+            continue
+
+        reservation_row = (
+            await session.execute(
+                select(MaterialLedger)
+                .where(
+                    MaterialLedger.job_id == job.id,
+                    MaterialLedger.stock_id == stock_uuid,
+                    MaterialLedger.kind == "reservation",
+                    MaterialLedger.reason.like(f"%tray={tid}%"),
+                )
+                .order_by(MaterialLedger.created_at.asc())
+            )
+        ).scalars().first()
+        if reservation_row is None:
+            continue
+
+        already_released = await session.scalar(
+            select(MaterialLedger.id).where(
+                MaterialLedger.job_id == job.id,
+                MaterialLedger.kind == "reservation_release",
+                MaterialLedger.reason.like(f"%tray={tid}%"),
+            )
+        )
+        if already_released:
+            continue
+
+        await apply_stock_delta(
+            session,
+            stock_uuid,
+            +int(grams_i),
+            reason=f"reservation_release job={job.id} tray={tid} exact_settlement",
+            job_id=job.id,
+            kind="reservation_release",
+        )
+        released_any = True
+    return released_any
+
+
+async def _try_settle_exact_usage(
+    session: AsyncSession,
+    *,
+    job: PrintJob,
+    data: dict,
+    now,
+) -> bool:
+    """优先用产物内的精确切片用量完成结算。
+
+    返回 ``True`` 表示任务已结算（含此前已结算的幂等短路），调用方应立即
+    返回；返回 ``False`` 表示无法安全使用精确数据，继续走原有
+    MQTT/AMS/预留回退逻辑。
+    """
+    snap = job.spool_binding_snapshot_json if isinstance(job.spool_binding_snapshot_json, dict) else {}
+    if snap.get("settled_at"):
+        return True
+
+    artifact = await _resolve_artifact_for_settlement(
+        session,
+        printer_id=job.printer_id,
+        job=job,
+        data=data,
+    )
+    if artifact is None:
+        return False
+
+    tray_meta = snap.get("tray_meta_by_tray") if isinstance(snap.get("tray_meta_by_tray"), dict) else {}
+    merged_meta = {
+        str(int(k)) if str(k).isdigit() else str(k): v
+        for k, v in tray_meta.items()
+        if isinstance(v, dict)
+    }
+    for key, value in _tray_meta_by_tray(data).items():
+        merged_meta.setdefault(str(int(key)), value)
+    merged_meta = await _hydrate_tray_color_names(session, merged_meta)
+
+    tray_to_stock = (
+        dict(snap.get("tray_to_stock")) if isinstance(snap.get("tray_to_stock"), dict) else {}
+    )
+    known_ids: set[int] = set()
+    for source in (
+        merged_meta.keys(),
+        tray_to_stock.keys(),
+        snap.get("reserved_by_tray").keys()
+        if isinstance(snap.get("reserved_by_tray"), dict)
+        else (),
+        snap.get("trays_seen") if isinstance(snap.get("trays_seen"), list) else (),
+    ):
+        for raw in source:
+            try:
+                tid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if tid >= 0:
+                known_ids.add(tid)
+
+    exact = exact_usage_to_trays(
+        artifact.filaments_json,
+        merged_meta,
+        artifact_kind=_artifact_kind(artifact),
+        known_tray_ids=sorted(known_ids) if known_ids else None,
+    )
+    if not exact.get("complete"):
+        return False
+
+    mapping_by_tray = {
+        int(item["tray_id"]): item
+        for item in exact.get("mappings", [])
+        if isinstance(item, dict) and item.get("tray_id") is not None
+    }
+    grams_by_tray = {
+        int(tid): int(grams)
+        for tid, grams in (exact.get("grams_by_tray") or {}).items()
+        if int(grams) > 0
+    }
+    if not grams_by_tray:
+        return False
+
+    plan: list[tuple[int, int, uuid.UUID, str, MaterialStock]] = []
+    for tray_id, grams in sorted(grams_by_tray.items()):
+        meta = merged_meta.get(str(tray_id)) or merged_meta.get(tray_id) or {}
+        if not isinstance(meta, dict):
+            meta = {}
+
+        stock_uuid: uuid.UUID | None = None
+        stock: MaterialStock | None = None
+        sid_raw = tray_to_stock.get(str(tray_id))
+        if sid_raw:
+            try:
+                stock_uuid = uuid.UUID(str(sid_raw))
+            except (TypeError, ValueError):
+                stock_uuid = None
+        if stock_uuid is not None:
+            stock = await session.get(MaterialStock, stock_uuid)
+            if stock is None:
+                stock_uuid = None
+        if stock_uuid is None:
+            stock_uuid, _source = await _resolve_stock_id_for_tray(
+                session,
+                printer_id=job.printer_id,
+                tray_id=tray_id,
+                material=meta.get("material"),
+                color=meta.get("color"),
+                is_official=bool(meta.get("is_official")),
+                at=job.started_at,
+            )
+            if stock_uuid is not None:
+                stock = await session.get(MaterialStock, stock_uuid)
+        if stock_uuid is None or stock is None:
+            return False
+        matched_by = mapping_by_tray.get(tray_id, {}).get("matched_by")
+        plan.append(
+            (tray_id, grams, stock_uuid, _exact_settlement_confidence(matched_by), stock)
+        )
+
+    progress_pct = _extract_progress_pct(data, snap)
+    progress_frac: float | None = None
+    if isinstance(progress_pct, (int, float)):
+        progress_frac = max(0.0, min(1.0, float(progress_pct) / 100.0))
+    is_cancelled = job.status == "cancelled"
+    source = SOURCE_SLICE_EXACT_CANCEL if is_cancelled else SOURCE_SLICE_EXACT
+
+    released_any = await _release_reservations_for_exact(session, job=job, snap=snap)
+
+    applied: list[dict[str, Any]] = []
+    for tray_id, grams, stock_uuid, confidence, stock in plan:
+        grams_target = grams
+        if is_cancelled and progress_frac is not None:
+            grams_target = int(round(float(grams) * progress_frac))
+            grams_target = max(0, min(grams, grams_target))
+        if grams_target <= 0:
+            continue
+
+        exists = await session.scalar(
+            select(ConsumptionRecord.id).where(
+                ConsumptionRecord.job_id == job.id,
+                ConsumptionRecord.tray_id == int(tray_id),
+                ConsumptionRecord.segment_idx == 0,
+            )
+        )
+        if exists:
+            continue
+
+        grams_effective = min(int(grams_target), int(stock.remaining_grams))
+        if grams_effective <= 0:
+            continue
+
+        await apply_stock_delta(
+            session,
+            stock_uuid,
+            -int(grams_effective),
+            reason=f"consumption job={job.id} tray={tray_id} seg=0 source={source}",
+            job_id=job.id,
+            kind="consumption",
+        )
+        session.add(
+            ConsumptionRecord(
+                job_id=job.id,
+                spool_id=None,
+                stock_id=stock_uuid,
+                tray_id=int(tray_id),
+                segment_idx=0,
+                grams=int(grams_effective),
+                grams_requested=int(grams),
+                grams_effective=int(grams_effective),
+                source=source,
+                confidence=confidence,
+                created_at=now,
+            )
+        )
+        tray_to_stock[str(tray_id)] = str(stock_uuid)
+        applied.append(
+            {
+                "tray_id": tray_id,
+                "stock_id": str(stock_uuid),
+                "grams_requested": int(grams),
+                "grams_effective": int(grams_effective),
+                "confidence": confidence,
+            }
+        )
+    await session.flush()
+
+    snap2 = dict(snap)
+    snap2["artifact_id"] = str(artifact.id)
+    snap2["tray_to_stock"] = tray_to_stock
+    snap2["exact_usage_settled"] = True
+    snap2["exact_usage_source"] = source
+    snap2["exact_usage_mappings"] = exact.get("mappings", [])
+    snap2["exact_usage_applied"] = applied
+    if released_any or snap.get("reserved_by_tray"):
+        snap2["reservation_release_at"] = snap2.get("reservation_release_at") or now.isoformat()
+    snap2["settled_at"] = now.isoformat()
+    snap2["settle_error"] = None
+    if progress_pct is not None:
+        snap2["final_progress_pct"] = float(progress_pct)
+    job.spool_binding_snapshot_json = snap2
+    return True
 
 
 async def _finalize_pre_deduct_settlement(
@@ -1117,6 +1478,8 @@ async def process_event(session: AsyncSession, ev: NormalizedEvent) -> None:
 
     # 结算：只要 job 进入 ended/failed/cancelled 就尝试一次
     if job.status in {"ended", "failed", "cancelled"}:
+        if await _try_settle_exact_usage(session, job=job, data=data, now=_utcnow()):
+            return
         # Default behavior: pre-deduct only, do NOT use AMS remain calibration.
         if settings.material_ams_calibration_enabled is False:
             await _finalize_pre_deduct_settlement(session, job=job, data=data, now=_utcnow())
