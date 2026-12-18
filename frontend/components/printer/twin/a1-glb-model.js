@@ -20,7 +20,7 @@
  *   07→AMS、其余→整机）；映射表与解析在 `state-mapping.js`
  */
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
@@ -89,6 +89,29 @@ export function A1GlbModel({ state, layerIndex = null, hidePart = false, plateCh
 
     return clone;
   }, [scene]);
+
+  // 克隆出来的材质列表（T3-7c）：仅在卸载时释放——scene（含几何与纹理）
+  // 是 useGLTF 的全局缓存，绝不能 dispose；克隆材质是每次挂载新建的，
+  // 不释放会在反复挂载/卸载后累积 WebGL 程序与 uniform 资源。
+  const clonedMaterials = useMemo(() => {
+    const out = [];
+    root.traverse((node) => {
+      if (!node.isMesh || !node.material) return;
+      const list = Array.isArray(node.material) ? node.material : [node.material];
+      list.forEach((mat) => {
+        if (mat && !out.includes(mat)) out.push(mat);
+      });
+    });
+    return out;
+  }, [root]);
+
+  useEffect(() => {
+    // Material.dispose() 只释放材质自身的 GPU 资源，不会动它引用的纹理
+    // （纹理归 useGLTF 缓存所有），因此这里对共享纹理是安全的。
+    return () => {
+      clonedMaterials.forEach((mat) => mat.dispose());
+    };
+  }, [clonedMaterials]);
 
   // 锚点归类（契约见 model-manifest.js）
   const parts = useMemo(() => collectAnchorParts(root), [root]);

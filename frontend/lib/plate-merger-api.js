@@ -112,12 +112,62 @@ export function downloadOutput(name) {
 
 /**
  * 合盘产物记录（可按打印机过滤）。
- * @param {{printerId?: string|null, limit?: number}} options
+ * @param {{printerId?: string|null, kind?: string|null, limit?: number}} options
+ *   kind（T2-5）：`merged`=合盘产物 / `source_3mf`=普通单盘 3MF；缺省返回全部。
  */
-export function listArtifacts({ printerId = null, limit = 20 } = {}) {
+export function listArtifacts({ printerId = null, kind = null, limit = 20 } = {}) {
   const query = new URLSearchParams({ limit: String(limit) });
   if (printerId) query.set("printer_id", printerId);
+  if (kind) query.set("kind", kind);
   return fetchJson(`${PM}/artifacts?${query.toString()}`);
+}
+
+/**
+ * 上传并登记普通单盘切片 3MF（kind=source_3mf，数字孪生 T2-5）。
+ * 后端立即解析层索引校验是合法 Bambu 3MF（失败 422），返回产物记录
+ * （含 layer_count / layers_url / geometry_url）。
+ * `onProgress(0~100)` 为上传进度：需要监听上传字节，只能用 XHR（fetch 做不到）。
+ */
+export function registerSource3mf(file, { timeoutMs = 300000, onProgress = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${apiBaseUrl()}${PM}/artifacts`);
+    xhr.timeout = timeoutMs;
+    xhr.responseType = "json";
+
+    if (onProgress) {
+      xhr.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable) {
+          onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        }
+      });
+    }
+
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(xhr.response);
+        return;
+      }
+      const detail = xhr.response?.detail ?? null;
+      reject(
+        new ApiError(
+          typeof detail === "string" ? detail : `登记失败（${xhr.status}）`,
+          { status: xhr.status, detail }
+        )
+      );
+    });
+    xhr.addEventListener("error", () => {
+      reject(new ApiError("上传失败，请检查网络", { status: 0 }));
+    });
+    xhr.addEventListener("timeout", () => {
+      reject(new ApiError("上传超时，请检查网络或文件大小", { status: 0 }));
+    });
+
+    xhr.send(form);
+  });
 }
 
 /**

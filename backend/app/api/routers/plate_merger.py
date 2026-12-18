@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import tempfile
@@ -22,13 +23,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.core.lru import LRUCache, env_int
 from app.db.models.merged_artifact import MergedArtifact
 from app.db.models.normalized_event import NormalizedEvent
 from app.db.models.printer import Printer
@@ -67,7 +69,7 @@ from app.services.usage_service import (
     exact_plate_usage,
     usage_source_for_filaments,
 )
-from app.threemf import parse_gcode_header
+from app.threemf import ThreeMFParseError, parse as parse_3mf_project, parse_gcode_header
 
 router = APIRouter(prefix="/plate-merger", tags=["plate-merger"])
 
@@ -82,6 +84,28 @@ _UPLOAD_DIR = Path(_PM_DATA_DIR, "uploads") if _PM_DATA_DIR else Path(tempfile.g
 _TEMPLATE_FILE = Path(__file__).resolve().parents[2] / "resources" / "swap-test-template.gcode.3mf"
 #: 单文件上限（3MF 常见 10~200MB）
 _MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+
+# ---------------------------------------------------------------- 产物种类（T2-5）
+#: 产物种类：kind=merged 是合盘管线产物（历史记录的隐含值）；
+#: kind=source_3mf 是普通单盘切片 3MF（不经合盘，原样登记供数字孪生预览）。
+#: 种类记在 ``options_json.kind``，不新增列（遵循「无迁移、读侧推断」惯例）。
+KIND_MERGED = "merged"
+KIND_SOURCE_3MF = "source_3mf"
+
+
+def _artifact_kind(artifact: MergedArtifact) -> str:
+    """产物种类；旧记录没有该字段，按合盘产物处理。"""
+    options = artifact.options_json if isinstance(artifact.options_json, dict) else {}
+    return options.get("kind") or KIND_MERGED
+
+
+def _artifact_path(artifact: MergedArtifact) -> Path:
+    """产物文件实际位置：source_3mf 存上传目录，合盘产物存输出目录。
+
+    layers / geometry 等读取端点都经此定位，kind 之间无额外分支。
+    """
+    base = _UPLOAD_DIR if _artifact_kind(artifact) == KIND_SOURCE_3MF else _OUTPUT_DIR
+    return base / artifact.file_name
 
 
 def _require_3mf(path_str: str) -> Path:
@@ -268,12 +292,16 @@ async def upload(file: UploadFile = File(...)) -> dict:
 
 def _artifact_to_dict(artifact: MergedArtifact) -> dict:
     """artifact ORM → API 字典。"""
+    kind = _artifact_kind(artifact)
+    path = _artifact_path(artifact)
     return {
         "id": str(artifact.id),
         "file_name": artifact.file_name,
         "file_path": artifact.file_path,
         "file_size": artifact.file_size,
         "md5": artifact.md5,
+        # T2-5：产物种类（merged=合盘产物 / source_3mf=普通单盘 3MF）
+        "kind": kind,
         "plate_count": artifact.plate_count,
         "total_time_s": artifact.total_time_s,
         "total_weight_g": artifact.total_weight_g,
@@ -287,8 +315,11 @@ def _artifact_to_dict(artifact: MergedArtifact) -> dict:
         "job_id": str(artifact.job_id) if artifact.job_id else None,
         "dispatched_at": artifact.dispatched_at.isoformat() if artifact.dispatched_at else None,
         "created_at": artifact.created_at.isoformat() if artifact.created_at else None,
-        "exists": (_OUTPUT_DIR / artifact.file_name).is_file(),
-        "download_url": f"/plate-merger/download/{artifact.file_name}",
+        "exists": path.is_file(),
+        # 下载端点只读输出目录：source_3mf 不提供下载直链（文件在上传目录）
+        "download_url": (
+            f"/plate-merger/download/{artifact.file_name}" if kind == KIND_MERGED else None
+        ),
     }
 
 
@@ -296,11 +327,15 @@ def _artifact_to_dict(artifact: MergedArtifact) -> dict:
 async def list_artifacts(
     limit: int = 100,
     printer_id: str | None = None,
+    kind: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
-    """合盘产物记录（含耗材清单与下发状态），按创建时间倒序。
+    """产物记录（含耗材清单与下发状态），按创建时间倒序。
 
-    ``printer_id`` 用于设备详情页自动匹配「当前这台机器在打哪个产物」。
+    ``printer_id`` 用于设备详情页自动匹配「当前这台机器在打哪个产物」；
+    ``kind``（T2-5）可只看某种产物（``merged`` / ``source_3mf``），
+    缺省返回全部。种类存于 ``options_json``，跨库 JSON 过滤不可移植，
+    故取回后在读侧过滤。
     """
     stmt = select(MergedArtifact)
     if printer_id:
@@ -308,15 +343,21 @@ async def list_artifacts(
             stmt = stmt.where(MergedArtifact.printer_id == UUID(printer_id))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="printer_id 格式错误") from exc
-    stmt = stmt.order_by(MergedArtifact.created_at.desc()).limit(limit)
+    stmt = stmt.order_by(MergedArtifact.created_at.desc())
+    if not kind:
+        stmt = stmt.limit(limit)
 
     rows = (await db.execute(stmt)).scalars().all()
+    if kind:
+        rows = [item for item in rows if _artifact_kind(item) == kind][:limit]
     return [_artifact_to_dict(item) for item in rows]
 
 
-#: 层索引缓存：合盘产物不可变，按文件名缓存（单份约 0.5MB）
-_LAYER_CACHE: dict[str, dict] = {}
-_LAYER_CACHE_LIMIT = 3
+#: 层索引缓存（T3-7a）：合盘产物不可变，按文件名缓存（单份约 0.5MB）。
+# 有界 LRU（T2-2 是裸 dict 定容 3，这里统一为可配容量、真 LRU——被多台
+# 打印机轮询时旧的「先进先出」会把热条目挤掉）；``LAYER_CACHE_SIZE``
+# 可覆盖容量，设为 0 完全禁用缓存（每次请求都重新解析 3MF）。
+_LAYER_CACHE = LRUCache(env_int("LAYER_CACHE_SIZE", 32))
 #: 层索引 payload 的结构版本；升级输出结构时必须递增，
 #: 并同步反映到缓存键，避免重启前新旧结构混存
 _LAYER_SCHEMA_VERSION = 2
@@ -482,8 +523,75 @@ def _member_plate_number(member: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _slice_layer_payload(payload: dict, from_layer: int | None, to_layer: int | None) -> dict:
+    """对层索引 payload 做 ``[from_layer, to_layer]`` 闭区间切片（T3-7a）。
+
+    缓存里始终存**全量** payload，切片在每次请求时现算（纯列表切片，
+    开销可忽略），保证不同请求的切片互不污染。
+
+    语义（层号为 1-based，与 ``layer_index`` / ``layer_num`` 同口径）：
+
+    - 两个参数都缺省 → 原样返回全量 payload（向后兼容，键完全一致）；
+    - 越界自动收敛：``from_layer`` 超过总层数、``to_layer`` 超过总层数
+      都钳制到合法区间，不报错；
+    - ``layers`` / ``layer_meta`` 同步切片；``layer_actions`` 按
+      ``layer_index`` 过滤；``bbox`` 按切片后的行重算；换盘边界等全局
+      小字段保持全量（消费端用全局层号对照）。
+    """
+    if from_layer is None and to_layer is None:
+        return payload
+
+    rows = payload["layers"]
+    total = len(rows)
+    start = 0 if from_layer is None else max(0, min(from_layer - 1, total))
+    end = total if to_layer is None else max(0, min(to_layer, total))
+    if start >= end:
+        start = end = 0  # 空区间（含 from > to 的钳制结果）→ 空切片
+
+    layers = rows[start:end]
+    meta = payload["layer_meta"][start:end]
+    actions = [
+        action
+        for action in payload["layer_actions"]
+        if start < action.get("layer_index", 0) <= end
+    ]
+
+    bbox = (
+        (
+            min(row[1] for row in layers),
+            max(row[2] for row in layers),
+            min(row[3] for row in layers),
+            max(row[4] for row in layers),
+        )
+        if layers
+        else None
+    )
+
+    return {
+        "schema_version": payload["schema_version"],
+        "count": len(layers),
+        "total_count": total,
+        "from_layer": from_layer,
+        "to_layer": to_layer,
+        "bbox": list(bbox) if bbox else None,
+        "out_of_bounds": payload["out_of_bounds"],
+        "layers": layers,
+        "plate_index": payload["plate_index"],
+        "plate_count": payload["plate_count"],
+        "plate_start_layers": payload["plate_start_layers"],
+        "plate_changes": payload["plate_changes"],
+        "layer_actions": actions,
+        "layer_meta": meta,
+    }
+
+
 @router.get("/artifacts/{artifact_id}/layers")
-async def get_artifact_layers(artifact_id: UUID, db: AsyncSession = Depends(get_db)) -> dict:
+async def get_artifact_layers(
+    artifact_id: UUID,
+    from_layer: int | None = Query(default=None, ge=1),
+    to_layer: int | None = Query(default=None, ge=1),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     """返回产物的逐层 Z 与 XY 包围盒，供数字孪生推算喷嘴位置。
 
     每行固定为 ``[z, x_min, x_max, y_min, y_max]``。用数组而非对象，
@@ -493,6 +601,10 @@ async def get_artifact_layers(artifact_id: UUID, db: AsyncSession = Depends(get_
     层内动作 / 逐层耗时，与 ``layers`` 对齐）、``plate_changes`` /
     ``plate_start_layers`` / ``plate_count``（合盘换盘边界）、
     ``layer_actions``（层内动作扁平列表）。旧字段与 v1 完全一致。
+
+    T3-7a 分页切片：``?from_layer=4000&to_layer=4100`` 只返回该闭区间
+    （1-based 层号），大产物在窄屏 / 低带宽场景可分片拉取；缺省时返回
+    全量，旧客户端行为不变。
     """
     artifact = await db.get(MergedArtifact, artifact_id)
     if artifact is None:
@@ -501,22 +613,181 @@ async def get_artifact_layers(artifact_id: UUID, db: AsyncSession = Depends(get_
     # 缓存键带上结构版本：升级输出结构后旧缓存自然失效，不会新旧混存
     cache_key = f"v{_LAYER_SCHEMA_VERSION}:{artifact.file_name}"
     cached = _LAYER_CACHE.get(cache_key)
-    if cached is not None:
-        return {"file_name": artifact.file_name, **cached}
+    if cached is None:
+        # T2-5：source_3mf 存上传目录、合盘产物存输出目录，经 _artifact_path 统一定位
+        path = _artifact_path(artifact)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="产物文件已不存在")
 
-    path = _OUTPUT_DIR / artifact.file_name
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="产物文件已不存在")
+        try:
+            cached = await asyncio.to_thread(_build_layer_payload, path)
+        except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
+            raise HTTPException(status_code=422, detail=f"解析 G-code 失败：{exc}") from exc
 
+        _LAYER_CACHE.put(cache_key, cached)
+
+    return {"file_name": artifact.file_name, **_slice_layer_payload(cached, from_layer, to_layer)}
+
+
+def _md5_of(path: Path) -> str:
+    """流式计算文件 MD5（大文件不能整体读进内存）。"""
+    digest = hashlib.md5()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _analyze_source_3mf(path: Path) -> tuple[dict, dict]:
+    """校验普通单盘 3MF 并提取登记元数据（阻塞，调用方放线程池）。
+
+    :returns: ``(层索引 payload, 登记元数据)``；元数据含 ``plate_index`` /
+        ``total_time_s`` / ``total_weight_g`` / ``filaments`` / ``md5``。
+
+    :raises ValueError: 不是合法 Bambu 3MF（缺模型树 / 缺盘 G-code），
+        由调用方统一映射为 422。
+    """
+    # 1) 合法 Bambu 3MF：模型树可解析（geometry 端点同样依赖它）
     try:
-        payload = await asyncio.to_thread(_build_layer_payload, path)
-    except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
-        raise HTTPException(status_code=422, detail=f"解析 G-code 失败：{exc}") from exc
+        project = parse_3mf_project(path)
+    except ThreeMFParseError as exc:
+        raise ValueError(str(exc)) from exc
 
-    if len(_LAYER_CACHE) >= _LAYER_CACHE_LIMIT:
-        _LAYER_CACHE.pop(next(iter(_LAYER_CACHE)))
-    _LAYER_CACHE[cache_key] = payload
-    return {"file_name": artifact.file_name, **payload}
+    # 2) 层索引：必须有盘 G-code（普通 3MF 的 plate_changes 为空、plate_count=1）
+    payload = _build_layer_payload(path)
+
+    plate_index = payload.get("plate_index") or 1
+    plate = next((p for p in project.plates if p.index == plate_index), None)
+    slice_info = plate.slice_info if plate else None
+    header = plate.gcode_header if plate else None
+
+    # 精确切片用量（slice_info 口径，与合盘产物 filaments_json 结构对齐）
+    filaments = [
+        {
+            "slot": usage.filament_id,
+            "type": usage.type,
+            "color": usage.color,
+            "total_used_g": usage.used_g,
+            "total_used_m": usage.used_m,
+            "plates": [plate_index],
+            "usage_source": SOURCE_EXACT,
+        }
+        for usage in (slice_info.filaments if slice_info else ())
+    ]
+    meta = {
+        "plate_index": plate_index,
+        # 时长 / 重量：G-code 头部优先，缺了退 slice_info；都没有就如实留空
+        "total_time_s": (
+            header.total_estimated_time_seconds
+            if header and header.total_estimated_time_seconds is not None
+            else (slice_info.prediction_seconds if slice_info else None)
+        ),
+        "total_weight_g": (
+            slice_info.weight_g
+            if slice_info and slice_info.weight_g is not None
+            else (header.total_filament_weight_g if header else None)
+        ),
+        "filaments": filaments,
+        "md5": _md5_of(path),
+    }
+    return payload, meta
+
+
+@router.post("/artifacts")
+async def register_source_3mf(
+    file: UploadFile = File(...), db: AsyncSession = Depends(get_db)
+) -> dict:
+    """登记普通单盘切片 3MF（kind=source_3mf）为产物，侂数字孪生预览（T2-5）。
+
+    与合盘产物的差别：文件不经合盘管线，原样保存在上传目录（``file_path``
+    指向上传文件），产物记录复用 ``merged_artifacts`` 表，种类记在
+    ``options_json.kind``（不新增列，读侧推断）。登记时立即解析层索引，
+    校验这是含盘 G-code 的合法 Bambu 3MF；不是 3MF / 缺模型树 /
+    缺盘 G-code 一律 422。层索引、几何随 ``GET .../layers`` /
+    ``GET .../geometry`` 走同一通路（普通 3MF 的 ``plate_changes`` 为空、
+    ``plate_count = 1``）。
+
+    T4-2 预留：未来可从打印机 cache 经 FTPS 拉取当前作业的 3MF，
+    调用同一登记逻辑（本端点 + ``_analyze_source_3mf``），用户无需手动上传。
+    """
+    original = Path(file.filename or "").name
+    if not original.lower().endswith(".3mf"):
+        raise HTTPException(status_code=400, detail="只接受 .3mf 文件")
+
+    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^\w.\-]", "_", original)
+    target = _UPLOAD_DIR / f"{uuid4().hex[:8]}-{safe_name}"
+
+    size = 0
+    try:
+        with target.open("wb") as handle:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="文件超过 512MB 上限")
+                handle.write(chunk)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+    # 解析失败（非 3MF / 损坏 / 无盘 G-code）→ 删除残留文件并返回 422
+    try:
+        payload, meta = await asyncio.to_thread(_analyze_source_3mf, target)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=f"3MF 解析失败：{exc}") from exc
+
+    file_name = target.name
+    now = datetime.now(timezone.utc)
+
+    # 同名记录允许覆盖：重新登记时重置下发状态并使层索引缓存失效
+    artifact = (
+        await db.execute(select(MergedArtifact).where(MergedArtifact.file_name == file_name))
+    ).scalar_one_or_none()
+    if artifact is None:
+        artifact = MergedArtifact(file_name=file_name, file_path=str(target), created_at=now)
+        db.add(artifact)
+
+    artifact.file_path = str(target)
+    artifact.file_size = size
+    artifact.md5 = meta["md5"]
+    artifact.plate_count = payload.get("plate_count") or 1
+    artifact.total_time_s = meta["total_time_s"]
+    artifact.total_weight_g = meta["total_weight_g"]
+    artifact.filaments_json = meta["filaments"]
+    artifact.sources_json = [
+        {
+            "name": original,
+            "plate": meta["plate_index"],
+            "time_s": meta["total_time_s"],
+            "weight_g": meta["total_weight_g"],
+        }
+    ]
+    artifact.options_json = {
+        "kind": KIND_SOURCE_3MF,
+        # 登记时解析到的层数快照（产物管理页展示用，避免列表页现解析）
+        "layer_count": payload.get("count") or 0,
+    }
+    artifact.status = "draft"
+    artifact.printer_id = None
+    artifact.job_id = None
+    artifact.dispatched_at = None
+    artifact.updated_at = now
+
+    await db.commit()
+    # 层索引缓存无需失效：文件名带 uuid 前缀，同名记录不会对应不同文件内容
+
+    return {
+        **_artifact_to_dict(artifact),
+        "layer_count": payload.get("count") or 0,
+        "layers_url": f"/plate-merger/artifacts/{artifact.id}/layers",
+        "geometry_url": f"/plate-merger/artifacts/{artifact.id}/geometry",
+    }
 
 
 @router.get("/outputs")

@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
 from app.api.routers import plate_merger as plate_merger_router
+from app.core.lru import LRUCache, env_float, env_int
 from app.db.models.merged_artifact import MergedArtifact
 from app.threemf import parse
 from app.threemf.models import MeshData
@@ -47,6 +48,19 @@ GEOMETRY_SCHEMA_VERSION = 1
 
 #: 三角形数量默认上限（一个 ~20 万三角形模型的 JSON 约 6~10MB，可接受）
 DEFAULT_MAX_TRIANGLES = 200_000
+
+# ---- 几何缓存（T3-7a）---------------------------------------------------------
+# 短 TTL 的有界 LRU：多台打印机打同一产物 / 页面重挂载时避免反复解析 3MF。
+# **内存取舍**：单个条目（200k 三角形）的 JSON 约 6~10MB，默认容量 2 →
+# 驻留上限约 20MB；``GEOMETRY_CACHE_SIZE=0`` 可完全禁用（退回 T3-2 的
+# 「无缓存」行为），``GEOMETRY_CACHE_SIZE`` / ``GEOMETRY_CACHE_TTL_S``
+# 可分别覆盖容量与 TTL。
+# 正确性：缓存键带文件 mtime_ns——同名产物被重新合盘覆盖后键自然变化，
+# 不会把旧几何发给新文件；TTL 只作为文件系统 mtime 之外的二级兜底。
+_GEOMETRY_CACHE = LRUCache(
+    env_int("GEOMETRY_CACHE_SIZE", 2),
+    ttl_s=env_float("GEOMETRY_CACHE_TTL_S", 60.0),
+)
 
 #: 单位变换（4x3 行优先，先线性后平移）：build item 未提供 transform 时使用
 _IDENTITY_TRANSFORM: tuple[float, ...] = (
@@ -234,15 +248,26 @@ async def get_artifact_geometry(
     if artifact is None:
         raise HTTPException(status_code=404, detail="产物不存在")
 
-    # 产物文件定位与 layers 端点同源（plate_merger._OUTPUT_DIR）；
+    # 产物文件定位与 layers 端点同源（plate_merger._artifact_path）；
+    # T2-5：source_3mf 在上传目录、合盘产物在输出目录，kind 之间无额外分支。
     # 动态取属性以便测试 / 部署环境对数据目录做 monkeypatch 时保持一致
-    path = Path(plate_merger_router._OUTPUT_DIR) / artifact.file_name  # noqa: SLF001 - 同源只读引用
+    path = plate_merger_router._artifact_path(artifact)  # noqa: SLF001 - 同源只读引用
     if not path.is_file():
         raise HTTPException(status_code=404, detail="产物文件已不存在")
 
-    try:
-        payload = await asyncio.to_thread(_build_geometry_payload, path, max_triangles)
-    except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
-        raise HTTPException(status_code=422, detail=f"解析 3MF 失败：{exc}") from exc
+    # 缓存键：结构版本 + 文件名 + mtime_ns + max_triangles。
+    # mtime_ns 使同名覆盖（重新合盘）立即失效；max_triangles 不同 =
+    # 不同 payload（截断结果不同），必须分开缓存。
+    cache_key = (
+        f"v{GEOMETRY_SCHEMA_VERSION}:{artifact.file_name}:"
+        f"{path.stat().st_mtime_ns}:{max_triangles}"
+    )
+    cached = _GEOMETRY_CACHE.get(cache_key)
+    if cached is None:
+        try:
+            cached = await asyncio.to_thread(_build_geometry_payload, path, max_triangles)
+        except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
+            raise HTTPException(status_code=422, detail=f"解析 3MF 失败：{exc}") from exc
+        _GEOMETRY_CACHE.put(cache_key, cached)
 
-    return {"artifact_id": str(artifact_id), **payload}
+    return {"artifact_id": str(artifact_id), **cached}

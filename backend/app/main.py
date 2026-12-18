@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.routers import artifact_geometry, brand_prices, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printers, realtime, reports, spools, stocks, trays
 from app.db.session import async_session_factory, init_db
@@ -36,6 +37,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 响体 gzip（T3-7a）：层索引 10k 层约 500KB、几何可到数 MB，gzip 后通常
+# <100KB / 收敛一个量级；1KB 以下不压（CPU 不划算），压缩级别 6 兼顾
+# CPU 与体积。仅对带 Accept-Encoding: gzip 的客户端生效。
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 app.include_router(printers.router)
 app.include_router(cloud.router)
