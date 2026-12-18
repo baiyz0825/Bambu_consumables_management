@@ -21,7 +21,7 @@
 
 - `/printers/[id]`：SSE 实时面板（温度/层数/风扇/灯/速度/HMS）、设备控制 Tab
 - collector 全量/增量 MQTT 状态合并、sequence 去重与保守语义阶段映射；SSE 增加 `read_at/age_s/stale`、共享事件 watcher 与按需轮询
-- 3D 孪生：A1 官方 CAD（STEP→GLB，25 部件）+ 参数化 AMS Lite；真实打印件几何逐层生长、换盘/层动作时间轴、喷头/龙门估算运动、温度变色、HMS 按模块号红闪、3D 锚点拾取与信息卡；摄影棚渐变背景 + IBL 布光
+- 3D 孪生：A1 官方 CAD（STEP→GLB，25 部件）+ A1/A1 mini 优先 AMS Lite Sculta GLB（缺失或加载失败回退参数化 AMS）；真实打印件几何逐层生长、换盘/层动作时间轴、喷头/龙门估算运动、温度变色、HMS 按模块号红闪、3D 锚点拾取与信息卡；摄影棚渐变背景 + IBL 布光
 - 多机型适配：`printer.model` 支持 A1 / A1 mini / P1P / P1S / X1 / X1C / X1E，按机型切换模型几何、床中心、待机位与 AMS 外观；新增 A1 mini 悬臂、P1S/X1C 封闭机箱 Sculta 示意 GLB，未知机型安全回退 A1
 - 几何诊断（T5-4）：构建期用 Sculta 对 13 个内置 `.pipe` 资产执行 inspect / lint / features / clearance / section，生成可复现报告；`/production/parts` 展示可打印件壁厚、截面、装配接触与能力边界
 - 设备控制 13 端点（`app/api/routers/controls.py`）：暂停/恢复/停止、速度、灯光、G-code 直发（白名单 + 温度上限）、轴移动/回零/挤出（打印中 409 拒绝）、AMS、校准
@@ -62,6 +62,13 @@
 - 层索引缓存键加入 `mtime_ns` + `size`，同名 3MF 被覆盖重算（即使大小相同或 mtime 被还原）都会重新解析，不再返回陈旧层索引
 - `docker-compose*.yml` 将确认码 DB、Studio 基线与锁目录默认指向 `plate_merger_data:/data/plate-merger/state/` 共享卷，`env.example` 补充多 worker / 多实例配置说明；新增 `backend/tests/conftest.py` 隔离测试持久状态
 - 单元测试：新增 `backend/tests/test_persistence_state.py` 16 例（真实子进程锁互斥、跨进程确认码重放、Studio 基线、损坏/降级路径）与缓存失效 2 例；backend 全量 **670 passed**
+
+### 新增：AMS Lite Sculta GLB 挂载与回退（T7-6）
+
+- A1 / A1 mini 优先挂载 `frontend/public/models/ams-lite-sculta.glb`，按精确节点名 `coil_0..coil_3` 驱动料盘颜色、余量径向缩放、换料目标槽脉冲、HMS 07/未知模块红闪与拾取高亮；AMS 信息卡补充归一化余量百分比
+- Sculta GLB 以米导出、Three.js 场景以毫米计：A1 `glbScale=1000`，A1 mini `1000 × (0.7 / 0.82)`；几何已含 A1 的 0.82 基准，不重复叠加缩放
+- 克隆场景和材质避免污染 `useGLTF` 缓存，卸载仅释放克隆材质；HEAD 探测失败、文件缺失或 glTF 加载异常时回退参数化 `AmsLiteModel`，P1 / X1 保持标准 `AmsUnitModel`
+- 新增 `frontend/tests/ams-lite-glb.test.js` 11 例（GLB 契约/槽位尺寸顺序、精确节点解析、机型策略与回退、`ModelBoundary`、余量/换料/故障/缩放）并扩充 `twin-interaction.test.js`；frontend 全量 **198 passed（17 文件）**、`next build` 成功。真机浏览器 3D 拾取与实机外观保留 🧪
 
 ### 新增：HMS 故障诊断与采集字段扩充
 

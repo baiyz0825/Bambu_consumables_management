@@ -18,22 +18,44 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const imgDir = join(__dirname, "..", "..", "docs", "images");
 
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const BASE = "http://localhost:3000";
+const BROWSER_CANDIDATES = [
+  process.env.CHROME_BIN,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium"
+].filter(Boolean);
+const CHROME = BROWSER_CANDIDATES.find((candidate) => existsSync(candidate));
+if (!CHROME) {
+  console.error("未找到 Chrome / Edge / Chromium；可通过 CHROME_BIN 指定浏览器路径。");
+  process.exit(1);
+}
+
+function argValue(flag) {
+  const index = process.argv.indexOf(flag);
+  return index >= 0 ? process.argv[index + 1] : "";
+}
+
+const BASE = (argValue("--base-url") || process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+const PRINTER_ID = argValue("--printer-id") || process.env.PRINTER_ID || "";
 
 if (!existsSync(imgDir)) mkdirSync(imgDir, { recursive: true });
 
-function shot(url, out, { width = 1280, height = 800, mobile = false, dark = false } = {}) {
+function shot(url, out, { width = 1280, height = 800, mobile = false, dark = false, webgl = false } = {}) {
   // 通过 --virtual-time-budget 等待页面渲染，--force-color-profile 强制颜色
   const args = [
     `--headless=new`,
-    `--disable-gpu`,
     `--no-sandbox`,
     `--hide-scrollbars`,
     `--force-color-profile=srgb`,
     `--window-size=${width},${height}`,
-    `--virtual-time-budget=8000`, // 等 8s 让 Next.js 完成渲染
+    `--virtual-time-budget=${webgl ? 12000 : 8000}`,
   ];
+  if (webgl) {
+    // 设备详情页的数字孪生需要 WebGL；headless 下用 SwiftShader。
+    args.push(`--use-angle=swiftshader`, `--enable-webgl`, `--ignore-gpu-blocklist`, `--enable-unsafe-swiftshader`);
+  } else {
+    args.push(`--disable-gpu`);
+  }
 
   if (dark) {
     // 通过 force-dark-color 并注入 prefers-color-scheme
@@ -51,7 +73,9 @@ function shot(url, out, { width = 1280, height = 800, mobile = false, dark = fal
   args.push(`--screenshot=${out}`);
   args.push(url);
 
-  console.log(`  shooting ${out} (${width}x${height}${mobile ? " mobile" : ""}${dark ? " dark" : ""})...`);
+  console.log(
+    `  shooting ${out} (${width}x${height}${mobile ? " mobile" : ""}${dark ? " dark" : ""}${webgl ? " webgl" : ""})...`
+  );
   try {
     execSync(`"${CHROME}" ${args.join(" ")}`, { stdio: "pipe", timeout: 60000 });
     if (existsSync(out)) {
@@ -104,5 +128,37 @@ shot(`${BASE}/stocks`, join(imgDir, "stocks-v2.png"), {
   height: 800
 });
 
+// 6-9. 生产模块（T7-7 截图补齐）
+shot(`${BASE}/production`, join(imgDir, "production.png"), {
+  width: 1280,
+  height: 900
+});
+
+shot(`${BASE}/production/merge`, join(imgDir, "production-merge.png"), {
+  width: 1280,
+  height: 1000
+});
+
+shot(`${BASE}/production/gcodes`, join(imgDir, "production-gcodes.png"), {
+  width: 1280,
+  height: 1000
+});
+
+shot(`${BASE}/production/parts`, join(imgDir, "production-parts.png"), {
+  width: 1280,
+  height: 1100
+});
+
+// 10. 设备详情页（可选）：传入 --printer-id <uuid> 或 PRINTER_ID，使用演示/测试设备
+if (PRINTER_ID) {
+  shot(`${BASE}/printers/${encodeURIComponent(PRINTER_ID)}`, join(imgDir, "printer-detail.png"), {
+    width: 1280,
+    height: 1100,
+    webgl: true
+  });
+} else {
+  console.log("  跳过设备详情截图：传入 --printer-id <uuid> 或设置 PRINTER_ID");
+}
+
 console.log("\n截图完成。");
-console.log("注：暗色主题和 OCR/mDNS 交互式截图需手动截取后放入 docs/images/");
+console.log("注：截图脚本使用本地演示数据；真实设备联调截图需在有设备的环境中另行确认。");
