@@ -210,8 +210,8 @@ const A1_ENTRY = {
     position: [420, 0, -70],
     scale: 0.82,
     glbPath: "/models/ams-lite-sculta.glb",
-    // Sculta 产物已按参数化 AMS × 0.82 的尺寸制作，挂载时不再重复缩放。
-    glbScale: 1
+    // Sculta GLB 以米导出，场景以毫米计；其几何已含 A1 的 0.82 基准，故只做 m→mm。
+    glbScale: 1000
   }
 };
 
@@ -227,8 +227,8 @@ const A1_MINI_ENTRY = {
     position: [318, 0, -58],
     scale: 0.7,
     glbPath: "/models/ams-lite-sculta.glb",
-    // 以 A1 的 0.82 基准换算到 A1 mini 的 0.70 比例。
-    glbScale: 0.7 / 0.82
+    // m→mm 后再从 A1 的 0.82 基准换算到 A1 mini 的 0.70 比例。
+    glbScale: 1000 * (0.7 / 0.82)
   }
 };
 

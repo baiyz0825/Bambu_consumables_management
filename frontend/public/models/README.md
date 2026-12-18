@@ -67,6 +67,9 @@ frontend/components/printer/twin/model-manifest.js
 
 AMS Lite Sculta GLB 额外使用精确节点名 `coil_0..coil_3` 映射四个槽位；
 余量通过料卷绕包围盒中心的径向缩放表示（100%→1，0%→0.5），不依赖通用正则。
+该 GLB 以米导出（如整机高约 0.317），Three.js 场景以毫米计：A1 挂载缩放
+`glbScale=1000`，A1 mini 为 `1000 × (0.7 / 0.82)`；几何本身已含 0.82 基准，
+无需重复乘 0.82。
 
 **即使完全不命名也能用**：模型会整体静态显示，只是不联动。所以先放进去看效果，再决定要不要在 Blender 里改名。
 

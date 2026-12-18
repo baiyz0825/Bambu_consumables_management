@@ -111,8 +111,8 @@ Sculta JS/WASM API：
 - A1 / A1 mini 优先挂载 `ams-lite-sculta.glb`（`modelEntry.ams.glbPath`），
   按 `coil_0..coil_3` 驱动颜色、余量径向缩放、换料目标槽与 HMS 07 故障高亮；
   HEAD 探测失败、glTF 加载异常或文件缺失时回退参数化 `AmsLiteModel`。
-  该 GLB 已按 A1 的 0.82 基准预缩放，`glbScale=1`；A1 mini 换算为
-  `0.7 / 0.82`，避免重复叠加根缩放。
+  该 GLB 以米导出且几何已含 A1 的 0.82 基准；场景以毫米计，挂载时只做
+  `glbScale=1000`，A1 mini 为 `1000 × (0.7 / 0.82)`，避免重复叠加根缩放。
 
 ## 建模脚本语法要点（踩坑记录）
 

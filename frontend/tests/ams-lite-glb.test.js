@@ -126,9 +126,9 @@ describe("T7-6 AMS Lite Sculta GLB 模型契约", () => {
       });
     }
 
-    // Sculta 产物已按 0.82 基准预缩放，A1 不能再叠加 0.82。
-    expect(MODEL_REGISTRY.a1.ams.glbScale).toBe(1);
-    expect(MODEL_REGISTRY.a1mini.ams.glbScale).toBeCloseTo(0.7 / 0.82, 6);
+    // Sculta GLB 以米导出、几何已含 A1 的 0.82 基准；挂载只做 m→mm，不重复叠加 0.82。
+    expect(MODEL_REGISTRY.a1.ams.glbScale).toBe(1000);
+    expect(MODEL_REGISTRY.a1mini.ams.glbScale).toBeCloseTo(1000 * (0.7 / 0.82), 6);
 
     for (const id of ["p1", "x1"]) {
       expect(resolveAccessoryPlan(MODEL_REGISTRY[id], { glbAvailable: true })).toEqual({
