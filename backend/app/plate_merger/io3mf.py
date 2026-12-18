@@ -78,6 +78,15 @@ class ThreeMfPackage:
         return self._path
 
     @property
+    def archive(self) -> zipfile.ZipFile:
+        """底层 ZIP 归档（只读）。
+
+        供需要细粒度读取（如只读头部若干字节）的调用方复用同一个句柄，
+        避免为一个小字段再开一遍 ZIP。
+        """
+        return self._archive
+
+    @property
     def names(self) -> list[str]:
         """包内全部成员名（原始大小写）。"""
         return self._archive.namelist()

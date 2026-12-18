@@ -45,7 +45,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .utils import to_float
+from .utils import to_float, to_int
 
 #: 切层策略：按 ``;LAYER_CHANGE`` 注释切层（Bambu / Orca / PrusaSlicer 产物）
 MODE_LAYER_CHANGE = "layer_change"
@@ -59,12 +59,40 @@ _LAYER_MARKER = "LAYER_CHANGE"
 #: Bambu 的切层标记及高度注释
 _BAMBU_LAYER_MARKER = "CHANGE_LAYER"
 _BAMBU_Z_PREFIX = "Z_HEIGHT:"
-#: 探测文件是否采用注释切层；大小写各查一次，两个 C 级扫描，代价可忽略
-_MARKER_TOKENS = (";LAYER_CHANGE", ";layer_change", ";CHANGE_LAYER", ";change_layer")
+#: 探测文件是否采用注释切层；均为 C 级子串扫描，代价可忽略。
+#: Bambu 新版（A1/P1 等）写成 ``; CHANGE_LAYER``（分号后带空格），
+#: 而普通子串匹配对空格敏感，因此带空格的写法也要各探测一次。
+_MARKER_TOKENS = (
+    ";LAYER_CHANGE",
+    ";layer_change",
+    ";CHANGE_LAYER",
+    ";change_layer",
+    "; CHANGE_LAYER",
+    "; change_layer",
+    "; LAYER_CHANGE",
+    "; layer_change",
+)
 #: 层 Z 注释前缀，如 ``;Z:0.20``
 _Z_PREFIX = "Z:"
 #: 「Z 增大」的判定容差（mm）：小于该变化视为同层，滤掉浮点噪声
 _Z_EPS = 1e-4
+#: 层内动作注释前缀（大写比较）。
+#: ``; PAUSE_PRINTING`` / ``; PAUSE``（暂停）、
+#: ``; COLOR_CHANGE, T2, #FF00FF``（Orca / Bambu 换色）、
+#: ``; CUSTOM_GCODE``（自定义 G-code）。
+#: 前缀命中后还要求下一个字符是分隔符，避免把
+#: ``; pause_print_gcode = ...`` 这类配置行误判成动作。
+_ACTION_PAUSE_PREFIX = "PAUSE_PRINTING"
+_ACTION_COLOR_PREFIX = "COLOR_CHANGE"
+_ACTION_CUSTOM_PREFIX = "CUSTOM_GCODE"
+#: 合盘注入的换盘块**起始**标记。来源（均为本仓源码中的实际写法）：
+#: - ``merger.build_swap_block`` → ``render_swap_code`` 的 start_flag，
+#:   默认值 ``MergeOptions.swap_start_flag = ";start change plate"``（models.py）；
+#: - 厂商换盘套件产物（外层样例 ``10盘换盘测试文件``）使用的中文标记 ``;开始换盘``。
+#: 结束标记（``;end change plate`` / ``;换盘结束``）与抖动段标记
+#: （``;start  Shake-triggered plate replacement``）不作为边界，避免同块重复计数。
+_SWAP_START_TOKEN = "START CHANGE PLATE"
+_SWAP_START_CN = "开始换盘"
 #: 直线移动指令：既更新 bbox 也累加 ``moves``
 _MOVE_CODES = frozenset({"G0", "G1"})
 #: 圆弧指令：只按端点近似 bbox，不计入 ``moves``
@@ -122,6 +150,133 @@ class LayerSlice:
         )
 
 
+@dataclass(frozen=True)
+class LayerActionRecord:
+    """层内动作记录（暂停 / 换色 / 自定义 G-code 注释）。
+
+    :param layer: 1-based 层号；``0`` 表示出现在首个切层标记之前
+        （start code / 擦嘴），调用方应丢弃而非归属到第 1 层
+    :param type: ``"pause"`` / ``"color_change"`` / ``"custom"``
+    :param extruder: 换色动作的目标挤出机（``T<n>``），缺失为 ``None``
+    :param color: 换色目标颜色（``#RRGGBB`` 原文），缺失为 ``None``
+    :param gcode: 自定义 G-code 原文（仅 ``custom``），缺失为 ``None``
+    """
+
+    layer: int
+    type: str
+    extruder: int | None = None
+    color: str | None = None
+    gcode: str | None = None
+
+
+@dataclass(frozen=True)
+class PlateChangeRecord:
+    """换盘标记记录。
+
+    :param layer: 标记出现时已打开的层数；**新盘首层 = layer + 1**
+        （换盘块总是插在上一盘最后一层之后、下一盘首个切层标记之前）
+    :param plate_index: 换盘块内 ``M117 Plate n/total`` 给出的盘号；
+        注入方未启用 M117 显示时为 ``None``，由调用方按序号兜底
+    """
+
+    layer: int
+    plate_index: int | None = None
+
+
+@dataclass
+class LayerEvents:
+    """一次扫描顺手收集的层级事件（:func:`build_with_events` 产出）。
+
+    与 :class:`LayerIndex` 共享同一次扫描，层号天然对齐；
+    全部字段只在 ``build_with_events`` 里填充，:meth:`LayerIndex.build` 不产生。
+    """
+
+    #: 层内动作（暂停 / 换色 / 自定义），按文件出现顺序
+    actions: list[LayerActionRecord] = field(default_factory=list)
+    #: 换盘标记，按文件出现顺序
+    plate_changes: list[PlateChangeRecord] = field(default_factory=list)
+    #: 换料指令 ``T<n>``（仅个位数槽位）， ``(层号, 槽位)``
+    tool_changes: list[tuple[int, int]] = field(default_factory=list)
+    #: ``M73 P.. R..`` 的剩余时间（分钟）， ``(层号, 该层内首个 R 值)``
+    m73_remaining_min: list[tuple[int, float]] = field(default_factory=list)
+
+    def observe_comment(self, body: str, layer: int) -> None:
+        """识别注释行里的动作 / 换盘标记；不认识的直接忽略。
+
+        :param body: 去掉前导 ``;`` 与空白后的注释内容
+        :param layer: 出现时已打开的层数（0 = 首层之前）
+        """
+        upper = body.upper()
+        # 前缀命中后必须紧跟分隔符或行尾，否则 ``; pause_print_gcode = ...``
+        # 这类配置行会被误判成动作
+        if upper.startswith(_ACTION_PAUSE_PREFIX) or upper == "PAUSE":
+            self.actions.append(LayerActionRecord(layer=layer, type="pause"))
+            return
+        if upper.startswith(_ACTION_COLOR_PREFIX) and upper[len(_ACTION_COLOR_PREFIX) : len(_ACTION_COLOR_PREFIX) + 1] in (
+            "",
+            " ",
+            ",",
+            ":",
+        ):
+            extruder: int | None = None
+            color: str | None = None
+            for part in body.split(",")[1:]:
+                part = part.strip()
+                if extruder is None and len(part) >= 2 and part[0] in "Tt" and part[1:].isdigit():
+                    extruder = int(part[1:])
+                elif color is None and part.startswith("#"):
+                    color = part
+            self.actions.append(
+                LayerActionRecord(layer=layer, type="color_change", extruder=extruder, color=color)
+            )
+            return
+        if upper.startswith(_ACTION_CUSTOM_PREFIX) and upper[len(_ACTION_CUSTOM_PREFIX) : len(_ACTION_CUSTOM_PREFIX) + 1] in (
+            "",
+            " ",
+            ":",
+        ):
+            rest = body[len(_ACTION_CUSTOM_PREFIX) :].lstrip(" :").strip()
+            self.actions.append(LayerActionRecord(layer=layer, type="custom", gcode=rest or None))
+            return
+        if upper.startswith(_SWAP_START_TOKEN) or body.startswith(_SWAP_START_CN):
+            self.plate_changes.append(PlateChangeRecord(layer=layer))
+
+    def observe_command(self, line: str, layer: int) -> None:
+        """识别非 G 指令行里的 ``T<n>`` / ``M117 Plate`` / ``M73``。
+
+        :param line: 去掉首尾空白的原始行
+        :param layer: 出现时已打开的层数（0 = 首层之前）
+        """
+        tokens = line.split()
+        if not tokens:
+            return
+        head = tokens[0].upper()
+        if head == "M117":
+            if len(tokens) >= 3 and tokens[1].upper() == "PLATE":
+                number = to_int(tokens[2].split("/")[0])
+                # M117 紧跟在换盘块内：与最后一个换盘标记同层时补全其盘号
+                if (
+                    number is not None
+                    and self.plate_changes
+                    and self.plate_changes[-1].layer == layer
+                    and self.plate_changes[-1].plate_index is None
+                ):
+                    last = self.plate_changes[-1]
+                    self.plate_changes[-1] = PlateChangeRecord(layer=last.layer, plate_index=number)
+            return
+        if head == "M73":
+            for token in tokens[1:]:
+                if token[:1] in "Rr":
+                    value = to_float(token[1:])
+                    if value is not None and value >= 0:
+                        self.m73_remaining_min.append((layer, value))
+                    return
+            return
+        # 只认个位数槽位（T0~T9）；T100 / T255 等是固件内部用法，不是换料
+        if len(head) == 2 and head[0] == "T" and head[1].isdigit():
+            self.tool_changes.append((layer, int(head[1])))
+
+
 @dataclass
 class LayerIndex:
     """一份 G-code 的层索引。
@@ -140,8 +295,9 @@ class LayerIndex:
 
         切层策略按优先级自动选择：
 
-        1. 文本中出现 ``;LAYER_CHANGE`` → 每个该注释开启新一层。
-           注释之后若还有 ``;Z:<值>``，用它的值作为该层 Z（压过从 ``G1`` 推断的 Z）。
+        1. 文本中出现 ``;LAYER_CHANGE`` / ``; CHANGE_LAYER`` → 每个该注释开启新一层。
+           注释之后若还有 ``;Z:<值>`` 或 ``; Z_HEIGHT: <值>``，用它的值作为该层 Z
+           （压过从 ``G1`` 推断的 Z）。
            **首个注释之前的内容（start code、擦嘴、拉屎线）整体丢弃**，
            否则擦嘴线会把首层 bbox 撑到热床边缘。
         2. 完全没有注释 → 降级为「``G0``/``G1`` 的 Z 增大即新层」，
@@ -151,22 +307,44 @@ class LayerIndex:
         :param gcode: 完整 G-code 文本，``\\n`` / ``\\r\\n`` 均可
         :return: 层索引；无可解析内容时返回空索引（``len == 0``）
         """
+        index, _ = cls._parse_all(gcode, collect_events=False)
+        return index
+
+    @classmethod
+    def build_with_events(cls, gcode: str) -> tuple["LayerIndex", LayerEvents]:
+        """与 :meth:`build` 同源的一次扫描，同时收集层级事件。
+
+        事件与层索引共享同一次扫描，层号天然对齐；层号约定见
+        :class:`LayerActionRecord` / :class:`PlateChangeRecord`。
+
+        :param gcode: 完整 G-code 文本
+        :return: ``(层索引, 事件)``
+        """
+        index, events = cls._parse_all(gcode, collect_events=True)
+        return index, events
+
+    @classmethod
+    def _parse_all(
+        cls, gcode: Any, *, collect_events: bool
+    ) -> tuple["LayerIndex", LayerEvents]:
+        """共享的构建入口：探测切层策略、扫描、固化。
+
+        :param collect_events: ``True`` 时顺带收集动作 / 换盘 / ``T`` / ``M73`` 事件
+        """
         if not isinstance(gcode, str) or not gcode:
-            return cls(layers=[], mode=MODE_EMPTY)
+            return cls(layers=[], mode=MODE_EMPTY), LayerEvents()
 
         if any(token in gcode for token in _MARKER_TOKENS):
-            drafts = _parse(gcode, split_by_marker=True)
-            mode = MODE_LAYER_CHANGE
-            if not drafts:
-                # 关键字只出现在文件头注释里（例如切片器把关键字写进了元信息）
-                drafts = _parse(gcode, split_by_marker=False)
-                mode = MODE_Z
-        else:
-            drafts = _parse(gcode, split_by_marker=False)
-            mode = MODE_Z
-
+            events = LayerEvents() if collect_events else None
+            drafts = _parse(gcode, split_by_marker=True, events=events)
+            if drafts:
+                return cls(layers=_freeze(drafts), mode=MODE_LAYER_CHANGE), events or LayerEvents()
+            # 关键字只出现在文件头注释里（例如切片器把关键字写进了元信息）
+        events = LayerEvents() if collect_events else None
+        drafts = _parse(gcode, split_by_marker=False, events=events)
         layers = _freeze(drafts)
-        return cls(layers=layers, mode=mode if layers else MODE_EMPTY)
+        mode = MODE_Z if layers else MODE_EMPTY
+        return cls(layers=layers, mode=mode), events or LayerEvents()
 
     # ------------------------------------------------------------------ 查询
     @property
@@ -313,11 +491,15 @@ def _iter_lines(gcode: str) -> Iterable[str]:
     return gcode.splitlines()
 
 
-def _parse(gcode: str, *, split_by_marker: bool) -> list[_LayerDraft]:
+def _parse(
+    gcode: str, *, split_by_marker: bool, events: LayerEvents | None = None
+) -> list[_LayerDraft]:
     """顺序扫描 G-code，产出每层的累加器。
 
-    :param split_by_marker: ``True`` 只在 ``;LAYER_CHANGE`` 处切层；
+    :param split_by_marker: ``True`` 只在 ``;LAYER_CHANGE`` / ``; CHANGE_LAYER`` 处切层；
         ``False`` 降级为「Z 增大即新层」。
+    :param events: 非 ``None`` 时顺带记录动作 / 换盘 / ``T`` / ``M73`` 事件
+        （热路径默认 ``None``，:meth:`LayerIndex.build` 不付出这部分开销）。
     """
     drafts: list[_LayerDraft] = []
     current: _LayerDraft | None = None
@@ -341,11 +523,14 @@ def _parse(gcode: str, *, split_by_marker: bool) -> list[_LayerDraft]:
             if not body:
                 continue
             head = body[:12].upper()
-            if head.startswith(_LAYER_MARKER):
-                if split_by_marker:
-                    current = _LayerDraft(z_explicit=pending_z)
-                    pending_z = None
-                    drafts.append(current)
+            if head.startswith(_LAYER_MARKER) or head.startswith(_BAMBU_LAYER_MARKER):
+                # 配置块里内嵌的 ``; layer_change_gcode = ...`` 也以关键字开头，
+                # 必须要求第 13 个字符是分隔符或行尾，否则会把配置行切成空层
+                if body[12:13].upper() in ("", " ", ",", ":"):
+                    if split_by_marker:
+                        current = _LayerDraft(z_explicit=pending_z)
+                        pending_z = None
+                        drafts.append(current)
                 continue
             if head.startswith(_Z_PREFIX):
                 value = to_float(body[len(_Z_PREFIX) :])
@@ -355,12 +540,30 @@ def _parse(gcode: str, *, split_by_marker: bool) -> list[_LayerDraft]:
                     pending_z = value
                 else:
                     current.z_explicit = value
+                continue
+            # Bambu 新版的高度注释 ``; Z_HEIGHT: 0.2``（分号后带空格）
+            if head.startswith(_BAMBU_Z_PREFIX):
+                value = to_float(body[len(_BAMBU_Z_PREFIX) :])
+                if value is None:
+                    continue
+                if current is None:
+                    pending_z = value
+                else:
+                    current.z_explicit = value
+                continue
+            if events is not None:
+                events.observe_comment(body, len(drafts))
             continue
 
         # ------------------------------------------------------------ 指令行
         # T / M 及其它指令与本模块无关，先按首字母快速排除
         if line[0] not in "Gg":
+            # T<n> 换料 / M117 盘号 / M73 剩余时间只在事件模式下识别
+            if events is not None:
+                events.observe_command(line, len(drafts))
             continue
+
+        # ------------------------------------------------------------ 指令行
         tokens = line.split()
         command = tokens[0].upper()
         if command == "G90":
@@ -524,3 +727,99 @@ def _number(value: Any) -> float:
     if number is None or not math.isfinite(number):
         return 0.0
     return number
+
+
+# ---------------------------------------------------------------------- 事件后处理
+
+def plate_starts(events: LayerEvents, layer_count: int) -> list[tuple[int, int | None]]:
+    """把换盘标记换算成「每盘首层号」。
+
+    :param events: :func:`build_with_events` 收集的事件
+    :param layer_count: 层索引的层数（换盘边界必须落在真实层内才有效）
+    :return: ``[(首层号, 盘号或 None), ...]``，首盘固定为 ``[(1, None)]``；
+        无换盘标记时也只有这一项。层号为 0（首层之前）或重复的标记被忽略。
+
+    换盘块总是插在上一盘最后一层之后、下一盘首个切层标记之前，
+    因此「标记出现时已打开的层数 + 1」就是新盘的首层号。
+    """
+    if layer_count <= 0:
+        return []
+    starts: list[tuple[int, int | None]] = [(1, None)]
+    for record in events.plate_changes:
+        start = record.layer + 1
+        if start <= 1 or start > layer_count:
+            continue
+        last_start, last_label = starts[-1]
+        if start == last_start:
+            # 同一换盘块内的重复标记：仅补全缺失的盘号
+            if last_label is None and record.plate_index is not None:
+                starts[-1] = (start, record.plate_index)
+            continue
+        if start < last_start:
+            continue
+        starts.append((start, record.plate_index))
+    return starts
+
+
+def compute_layer_times(
+    layer_count: int,
+    m73_remaining_min: list[tuple[int, float]],
+    total_s: float | None,
+) -> tuple[list[float | None], bool]:
+    """估算每层耗时（秒）。
+
+    来源优先级：
+
+    1. ``M73 P.. R..`` 剩余时间（Bambu 每层开始都会报一次 R，
+       相邻两层的 R 差即该层耗时）—— 来自打印机自己的进度模型，
+       合盘产物里 R 已被全局重映射，天然覆盖整份文件，视为**精确来源**；
+    2. G-code 头 ``total estimated time``（T2-1 ``parse_gcode_header``）——
+       只有总量，按层数线性均摊，``estimated = True``。
+       注意合盘产物保留的是首盘头部，该总量只覆盖首盘，误差偏小；
+    3. 都没有 → 每层 ``None``，``estimated = True``。
+
+    :param layer_count: 层数
+    :param m73_remaining_min: ``(层号, 该层内首个 R 分钟值)``
+    :param total_s: G-code 头的总预估时长（秒），没有传 ``None``
+    :return: ``(每层秒数列表, 是否为估算值)``；层与层之间的间隔层均摊相邻差值。
+    """
+    if layer_count <= 0:
+        return [], True
+
+    if m73_remaining_min:
+        first_r: dict[int, float] = {}
+        for layer, minutes in m73_remaining_min:
+            if 1 <= layer <= layer_count and layer not in first_r:
+                value = to_float(minutes)
+                if value is not None and value >= 0:
+                    first_r[layer] = value
+        keys = sorted(first_r)
+        if len(keys) >= 2:
+            times = [0.0] * layer_count
+            for position, layer in enumerate(keys):
+                if position + 1 < len(keys):
+                    nxt = keys[position + 1]
+                    seconds = max((first_r[layer] - first_r[nxt]) * 60.0, 0.0)
+                else:
+                    # 最后一个报点的层：剩余时间即它（含收尾）的耗时
+                    nxt = layer_count + 1
+                    seconds = max(first_r[layer] * 60.0, 0.0)
+                share = seconds / (nxt - layer)
+                for n in range(layer, nxt):
+                    times[n - 1] = share
+            if sum(times) > 0:
+                scaled = [round(value, 2) for value in times]
+                if total_s is not None and total_s > 0:
+                    # M73 的 R 是整分钟，逐层取整会累积出几分钟的偏差；
+                    # 头部总量可信时按比例微调，保形状、对总量
+                    m73_sum = sum(times)
+                    if 0.33 <= total_s / m73_sum <= 3.0:
+                        factor = total_s / m73_sum
+                        scaled = [round(value * factor, 2) for value in scaled]
+                return scaled, False
+
+    if total_s is not None and total_s > 0:
+        each = total_s / layer_count
+        return [round(each, 2)] * layer_count, True
+
+    return [None] * layer_count, True

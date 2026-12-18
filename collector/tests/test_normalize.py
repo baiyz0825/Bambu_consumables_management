@@ -146,3 +146,104 @@ def test_missing_fields_do_not_break_normalization() -> None:
     assert n["hms"] == []
     assert n["lights"] == {}
     assert n["tray_pre"] is None
+
+
+# —— T1-2b 新增字段 ——
+
+
+def test_new_fields_present_and_typed() -> None:
+    n = _normalize_event_from_payload(
+        _payload(
+            print_type="cloud",
+            s_obj=["1", "3"],
+            mc_percent=48,
+            mc_remaining_time=120,
+            print_error=0,
+            home_flag=1,
+            mc_print_sub_stage="1",
+            stg_cur="2",
+            stg=["FITTING"],
+            mc_print_line_number=0,
+        )
+    )
+    assert n is not None
+    assert n["print_type"] == "cloud"
+    # 列表形态如实保留
+    assert n["s_obj"] == ["1", "3"]
+    assert n["mc_percent"] == 48
+    assert n["mc_remaining_time"] == 120
+    assert n["print_error"] == 0
+    assert n["home_flag"] == 1
+    assert n["mc_print_sub_stage"] == 1
+    assert n["stg_cur"] == 2
+    assert n["stg"] == ["FITTING"]
+    assert n["mc_print_line_number"] == 0
+    # 已有字段保持原约定
+    assert n["gcode_file"] is None
+    assert n["subtask_name"] is None
+    # 语义阶段三键必须存在
+    assert set(n["stage_raw"].keys()) == {
+        "gcode_state",
+        "mc_print_stage",
+        "mc_print_sub_stage",
+        "stg_cur",
+        "home_flag",
+    }
+
+
+def test_string_numbers_converted() -> None:
+    # JSON 里 mc_percent / print_error / stg_cur / mc_print_sub_stage 可能是字符串
+    n = _normalize_event_from_payload(
+        _payload(
+            mc_percent="37",
+            print_error="123456",
+            stg_cur="0",
+            mc_print_sub_stage="2",
+            mc_print_line_number="0",
+            home_flag="1",
+        )
+    )
+    assert n is not None
+    assert n["mc_percent"] == 37
+    assert n["progress"] == 37
+    assert n["print_error"] == 123456
+    assert n["stg_cur"] == 0
+    assert n["mc_print_sub_stage"] == 2
+    assert n["mc_print_line_number"] == 0
+    assert n["home_flag"] == 1
+
+
+def test_print_error_32bit_boundaries() -> None:
+    # 32 位口径：signed 范围原样；unsigned 高位区间（位域）保留；超出视为不可信
+    assert _normalize_event_from_payload(_payload(print_error="2147483647"))["print_error"] == 2147483647
+    assert _normalize_event_from_payload(_payload(print_error=-1))["print_error"] == -1
+    assert _normalize_event_from_payload(_payload(print_error="4294967295"))["print_error"] == 4294967295
+    assert _normalize_event_from_payload(_payload(print_error="99999999999"))["print_error"] is None
+    assert _normalize_event_from_payload(_payload(print_error="abc"))["print_error"] is None
+
+
+def test_s_obj_shapes_preserved() -> None:
+    # 字符串 / 数字 / 列表形态并存：str 规范去空白，其余如实保留
+    assert _normalize_event_from_payload(_payload(s_obj=" 7 "))["s_obj"] == "7"
+    assert _normalize_event_from_payload(_payload(s_obj=7))["s_obj"] == 7
+    assert _normalize_event_from_payload(_payload(s_obj=["1", "3"]))["s_obj"] == ["1", "3"]
+    assert _normalize_event_from_payload(_payload(s_obj=""))["s_obj"] is None
+    assert _normalize_event_from_payload(_payload())["s_obj"] is None
+
+
+def test_fields_fall_back_to_payload_top_level() -> None:
+    # 部分固件把字段放在顶层而非 print.*
+    payload = {"print": {"gcode_state": "RUNNING"}, "print_type": "local", "s_obj": "5"}
+    n = _normalize_event_from_payload(payload)
+    assert n is not None
+    assert n["print_type"] == "local"
+    assert n["s_obj"] == "5"
+
+
+def test_stage_keys_in_normalized_output() -> None:
+    n = _normalize_event_from_payload(_payload(gcode_state="RUNNING", mc_percent=42))
+    assert n is not None
+    assert n["stage"] == "printing"
+    assert n["stage_source"] == "gcode_state"
+    assert n["stage_raw"]["gcode_state"] == "RUNNING"
+

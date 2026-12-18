@@ -56,10 +56,11 @@ from app.plate_merger import (
     render_swap_code,
     validate_params,
 )
-from app.plate_merger.layers import LayerIndex
+from app.plate_merger.layers import LayerIndex, compute_layer_times, plate_starts
 from app.plate_merger.models import PlateInfo
 from app.plate_merger.planner import PlateJob
 from app.plate_merger.presets import EDITABLE_FIELDS, resolve_preset
+from app.threemf import parse_gcode_header
 
 router = APIRouter(prefix="/plate-merger", tags=["plate-merger"])
 
@@ -293,10 +294,22 @@ async def list_artifacts(
 #: 层索引缓存：合盘产物不可变，按文件名缓存（单份约 0.5MB）
 _LAYER_CACHE: dict[str, dict] = {}
 _LAYER_CACHE_LIMIT = 3
+#: 层索引 payload 的结构版本；升级输出结构时必须递增，
+#: 并同步反映到缓存键，避免重启前新旧结构混存
+_LAYER_SCHEMA_VERSION = 2
 
 
 def _build_layer_payload(path: Path) -> dict:
-    """解析产物里的 G-code 并生成层索引（阻塞，调用方负责放线程池）。"""
+    """解析产物里的 G-code 并生成层索引（阻塞，调用方负责放线程池）。
+
+    输出结构（``schema_version = 2``，向后兼容）：
+
+    - ``layers``：每行 ``[z, x_min, x_max, y_min, y_max]``，与 v1 完全一致；
+    - ``layer_meta``：与 ``layers`` 对齐的增强信息（换盘 / 耗材 / 动作 / 耗时），
+      旧消费者不读它也不受影响；
+    - ``plate_changes`` / ``plate_start_layers`` / ``plate_count``：合盘换盘边界；
+    - ``layer_actions``：层内动作的扁平列表（含 ``layer_index``）。
+    """
     with ThreeMfPackage.open(path) as package:
         members = sorted(
             name
@@ -305,23 +318,32 @@ def _build_layer_payload(path: Path) -> dict:
         )
         if not members:
             raise ValueError("产物中未找到 G-code")
-        gcode = package.read_text_lossy(members[0])
+        member = members[0]
+        gcode = package.read_text_lossy(member)
+        header = _read_gcode_header(package, member)
 
-    index = LayerIndex.build(gcode)
+    index, events = LayerIndex.build_with_events(gcode)
+    layer_count = index.len
 
     # 换盘段含推盘 / 擦嘴的大位移（Y 可达 264+），会把某层 bbox 撑到床外。
     # 这类层沿用上一层的 bbox：既保证层号与 layer_num 对齐，又不让喷嘴飞出模型。
+    # 只有 Z 没有走线的空层（has_xy 为 False）同样沿用上一层，而不是把 0 当作
+    # 真实 bbox —— 否则空层会把顶层 bbox 拖到原点。
     lo, hi = -64.0, 320.0
     rows: list[list[float]] = []
     previous: tuple[float, float, float, float] | None = None
     fallback = 0
     for item in index.layers:
         box = (item.x_min, item.x_max, item.y_min, item.y_max)
-        if all(lo <= value <= hi for value in box):
+        if not item.has_xy:
+            if previous is not None:
+                box = previous
+        elif all(lo <= value <= hi for value in box):
             previous = box
         else:
             fallback += 1
-            box = previous or (0.0, 0.0, 0.0, 0.0)
+            if previous is not None:
+                box = previous
         rows.append([round(item.z_mm, 3), *(round(value, 2) for value in box)])
 
     # 顶层 bbox 用修正后的层重算，避免把越界层的 1316 透出去
@@ -335,12 +357,106 @@ def _build_layer_payload(path: Path) -> dict:
         if rows
         else None
     )
+
+    # ---- 换盘边界（标记来源见 layers.py 的 _SWAP_START_TOKEN 注释）
+    starts = plate_starts(events, layer_count)
+    plate_start_layers = [start for start, _ in starts]
+    plate_count = len(starts) if layer_count else 0
+    plate_changes: list[dict] = []
+    for position, (start, label) in enumerate(starts):
+        if position == 0 and start == 1:
+            continue  # 首盘起点是文件开头，不是一次「换盘」
+        plate_changes.append(
+            {
+                "layer_index": start,
+                "plate_index": label if label is not None else position + 1,
+                "z": round(index.layers[start - 1].z_mm, 3) if start <= layer_count else None,
+            }
+        )
+
+    # ---- 层内动作
+    actions_by_layer: dict[int, list[dict]] = {}
+    layer_actions: list[dict] = []
+    for record in events.actions:
+        if record.layer < 1 or record.layer > layer_count:
+            continue  # 首层之前（start code / 擦嘴）不归属任何层
+        entry: dict = {"type": record.type, "extruder": record.extruder, "color": record.color}
+        if record.gcode is not None:
+            entry["gcode"] = record.gcode
+        actions_by_layer.setdefault(record.layer, []).append(entry)
+        layer_actions.append({"layer_index": record.layer, **entry})
+
+    # ---- 每层有效耗材（最近一次 T<n> 换料，含首层之前的前置指令）
+    filament_at: list[int | None] = [None] * layer_count
+    cursor = 0
+    current_filament: int | None = None
+    tool_changes = events.tool_changes
+    for n in range(1, layer_count + 1):
+        while cursor < len(tool_changes) and tool_changes[cursor][0] <= n:
+            current_filament = tool_changes[cursor][1]
+            cursor += 1
+        filament_at[n - 1] = current_filament
+
+    # ---- 层耗时
+    total_s = header.total_estimated_time_seconds if header else None
+    if len(starts) > 1:
+        # 合盘产物保留的是首盘的 G-code 头部，total estimated time 只覆盖首盘；
+        # 此时 M73 剩余时间已被全局重映射、覆盖全文件，比头部总量更可信
+        total_s = None
+    times, time_estimated = compute_layer_times(layer_count, events.m73_remaining_min, total_s)
+    cum_times: list[float | None] = []
+    running = 0.0
+    for value in times:
+        if value is None:
+            cum_times.append(None)
+        else:
+            running += value
+            cum_times.append(round(running, 2))
+
+    change_set = {start for start, _ in starts}
+    layer_meta: list[dict] = []
+    for n in range(1, layer_count + 1):
+        layer_meta.append(
+            {
+                "is_plate_change": n in change_set,
+                "filament_index": filament_at[n - 1],
+                "actions": actions_by_layer.get(n, []),
+                "time_estimated": time_estimated,
+                "time_s": times[n - 1],
+                "cum_time_s": cum_times[n - 1],
+            }
+        )
+
     return {
+        "schema_version": _LAYER_SCHEMA_VERSION,
         "count": len(rows),
         "bbox": list(bbox) if bbox else None,
         "out_of_bounds": fallback,
         "layers": rows,
+        "plate_index": _member_plate_number(member),
+        "plate_count": plate_count,
+        "plate_start_layers": plate_start_layers,
+        "plate_changes": plate_changes,
+        "layer_actions": layer_actions,
+        "layer_meta": layer_meta,
     }
+
+
+def _read_gcode_header(package: ThreeMfPackage, member: str):
+    """读取盘 G-code 头部（T2-1 的统一解析器）；失败容忍为 ``None``。
+
+    耗时信息只是层索引的附加数据，头部缺失或损坏不应让整个 payload 失败。
+    """
+    try:
+        return parse_gcode_header(package.archive, 1, member=member)
+    except Exception:  # noqa: BLE001 - 头部解析失败只损失耗时精度
+        return None
+
+
+def _member_plate_number(member: str) -> int | None:
+    """从成员名 ``Metadata/plate_N.gcode`` 取盘号；不符合约定返回 ``None``。"""
+    match = re.search(r"plate_(\d+)\.gcode$", member, re.IGNORECASE)
+    return int(match.group(1)) if match else None
 
 
 @router.get("/artifacts/{artifact_id}/layers")
@@ -349,12 +465,19 @@ async def get_artifact_layers(artifact_id: UUID, db: AsyncSession = Depends(get_
 
     每行固定为 ``[z, x_min, x_max, y_min, y_max]``。用数组而非对象，
     是为了把 1 万层的体积压到约 500KB（对象格式会翻倍）。
+
+    ``schema_version = 2`` 起附带增强字段：``layer_meta``（换盘 / 耗材 /
+    层内动作 / 逐层耗时，与 ``layers`` 对齐）、``plate_changes`` /
+    ``plate_start_layers`` / ``plate_count``（合盘换盘边界）、
+    ``layer_actions``（层内动作扁平列表）。旧字段与 v1 完全一致。
     """
     artifact = await db.get(MergedArtifact, artifact_id)
     if artifact is None:
         raise HTTPException(status_code=404, detail="产物不存在")
 
-    cached = _LAYER_CACHE.get(artifact.file_name)
+    # 缓存键带上结构版本：升级输出结构后旧缓存自然失效，不会新旧混存
+    cache_key = f"v{_LAYER_SCHEMA_VERSION}:{artifact.file_name}"
+    cached = _LAYER_CACHE.get(cache_key)
     if cached is not None:
         return {"file_name": artifact.file_name, **cached}
 
@@ -369,7 +492,7 @@ async def get_artifact_layers(artifact_id: UUID, db: AsyncSession = Depends(get_
 
     if len(_LAYER_CACHE) >= _LAYER_CACHE_LIMIT:
         _LAYER_CACHE.pop(next(iter(_LAYER_CACHE)))
-    _LAYER_CACHE[artifact.file_name] = payload
+    _LAYER_CACHE[cache_key] = payload
     return {"file_name": artifact.file_name, **payload}
 
 
