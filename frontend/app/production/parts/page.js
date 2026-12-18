@@ -1,5 +1,7 @@
 import { PARTS_CATALOG, downloadFileName } from "../../../lib/parts-catalog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
+import { ScultaDiagnosticsCard } from "../../../components/production/sculta-diagnostics-card";
+import SCULTA_DIAGNOSTICS from "../../../generated/sculta-diagnostics.json";
 
 const CATEGORY_META = {
   calibration: {
@@ -61,6 +63,8 @@ export default function PartsPage() {
           </p>
         </CardContent>
       </Card>
+
+      <ScultaDiagnosticsCard report={SCULTA_DIAGNOSTICS} />
 
       {Object.entries(CATEGORY_META).map(([category, meta]) => (
         <section key={category} className="space-y-3">

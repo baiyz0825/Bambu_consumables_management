@@ -11,6 +11,8 @@ tools/sculta/
 ├── package.json          # 独立包（不动 frontend/package.json），devDependency 锁 sculta-3d@0.4.7
 ├── package-lock.json     # 锁定构建工具链版本（可复现构建）
 ├── build.mjs             # 构建器：lint → 导出 GLB/STL → 校验（GLB 锚点契约 / STL 结构自检）
+├── diagnose.mjs          # T5-4：调用 Sculta WASM 生成几何诊断报告
+├── diagnose-lib.mjs      # 诊断文本解析与规则（纯函数，frontend 测试直接验证）
 ├── parts-README.md       # T5-3 可打印件参数手册（建议参数/观察点/预设对照）
 ├── scripts/
 │   ├── a1-sculta.pipe        # A1 简化整机（龙门/喷头/热床/屏幕/机身）
@@ -34,10 +36,37 @@ cd tools/sculta
 npm install        # 安装 sculta-3d@0.4.7（WASM 版 CLI，无需 Rust 工具链）
 npm run build      # = node build.mjs：lint + 导出 + 校验，产物写入 frontend/public/models/
 npm run check      # = node build.mjs --check：只跑 lint 与已生成产物的 GLB 校验，不写产物
+npm run diagnose   # = node diagnose.mjs：生成 frontend/generated/sculta-diagnostics.json
 ```
 
 构建任一环节失败（脚本语法错误、水密/退化面检查不通过、装配接触 lint 有
 findings、GLB 节点命名不符合契约）都会以非零码退出。
+
+## 几何诊断（T5-4）
+
+`npm run diagnose` 对 `scripts/*.pipe` 与 `scripts/parts/*.pipe` 逐一调用
+Sculta JS/WASM API：
+
+- `session.inspect()`：水密、非流形边、开放边界、退化面、包围盒；
+- `session.lint()`：Layer A 工艺 lint 与装配接触图；
+- `session.features(part)`：平面/孔轴/对称性/对向壁厚采样；
+- `clearance(a, b)`：所有零件两两最小间距（原始结果保留）；
+- `section(part, z)`：包围盒 25% / 50% / 75% 高度截面回环与面积。
+
+报告写入 `frontend/generated/sculta-diagnostics.json`（入库），生产页
+`/production/parts` 读取展示；`frontend/tests/sculta-diagnostics.test.js`
+校验报告结构与规则。CI 的 `sculta` job 会重新生成并用
+`git diff --exit-code` 防止报告与 `.pipe` 脚本脱节。
+
+诊断规则与边界：
+
+- 水密/流形/退化面异常记为 error；可打印件对向壁厚 < 0.42mm 记为 warn；
+- Sculta 0.4.7 的直接 `clearance()` 对共面贴合可能返回
+  `INTERSECTING(min_dist=0)`，同一场景的 lint 接触图会给出 `FlushContact`；
+  报告保留原始 clearance，并以 lint 接触图消歧，避免把正常贴合误报为错误；
+- `wall_thickness` 是确定性对向壁厚采样，不等同于任意局部最薄点；
+- 诊断仅覆盖仓库内置 `.pipe` 资产，不执行切片、不生成打印参数、不做
+  实时运动/动画，也不分析用户上传的任意 3MF。
 
 ## 产物
 

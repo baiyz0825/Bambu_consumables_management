@@ -1,0 +1,4436 @@
+{
+  "schema_version": 1,
+  "tool": {
+    "name": "sculta-3d",
+    "version": "0.4.7",
+    "license": "GPL-3.0-or-later",
+    "runtime_dependency": false
+  },
+  "generation": {
+    "command": "cd tools/sculta && npm run diagnose",
+    "source_root": "tools/sculta/scripts",
+    "section_ratios": [
+      0.25,
+      0.5,
+      0.75
+    ]
+  },
+  "capabilities": {
+    "used": [
+      "inspect",
+      "lint",
+      "features",
+      "clearance",
+      "section"
+    ],
+    "boundaries": [
+      "仅构建期诊断；sculta-3d 不进入前端/后端运行时依赖",
+      "不执行切片、不生成打印参数、不做实时运动仿真或动画",
+      "wall_thickness 是 Sculta 的确定性对向壁厚采样，不等同于任意局部最薄点",
+      "直接 clearance() 对共面贴合可能报 INTERSECTING；诊断以 lint 的 FlushContact 接触图消歧",
+      "报告仅覆盖仓库内置 .pipe 资产，不分析用户上传的任意 3MF"
+    ]
+  },
+  "summary": {
+    "scripts": 13,
+    "parts": 33,
+    "watertight_parts": 33,
+    "printable_min_wall_mm": 0.45,
+    "diagnostics": {
+      "error": 0,
+      "warn": 0,
+      "info": 0
+    }
+  },
+  "scripts": [
+    {
+      "id": "scripts/a1-mini-sculta.pipe",
+      "kind": "twin",
+      "file": "a1-mini-sculta.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "bed",
+          "invariants": {
+            "verts": 26,
+            "faces": 20,
+            "tris": 48,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 610200,
+            "surface_area": 83940,
+            "bbox_min": [
+              -90,
+              -95,
+              44
+            ],
+            "bbox_max": [
+              90,
+              90,
+              78
+            ],
+            "size": [
+              180,
+              185,
+              34
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 90,
+              "min": 8,
+              "p01": 8,
+              "samples": 20
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 12,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "bed",
+              "z": 52.5,
+              "loops": 1,
+              "area": 13500,
+              "perimeter": 480,
+              "xy_min": [
+                -45,
+                -95
+              ],
+              "xy_max": [
+                45,
+                55
+              ],
+              "size": [
+                90,
+                150
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 61,
+              "loops": 1,
+              "area": 13500,
+              "perimeter": 480,
+              "xy_min": [
+                -45,
+                -95
+              ],
+              "xy_max": [
+                45,
+                55
+              ],
+              "size": [
+                90,
+                150
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 69.5,
+              "loops": 1,
+              "area": 13500,
+              "perimeter": 480,
+              "xy_min": [
+                -45,
+                -95
+              ],
+              "xy_max": [
+                45,
+                55
+              ],
+              "size": [
+                90,
+                150
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "body",
+          "invariants": {
+            "verts": 24,
+            "faces": 18,
+            "tris": 44,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 5031900,
+            "surface_area": 313376,
+            "bbox_min": [
+              -167.5,
+              -150,
+              0
+            ],
+            "bbox_max": [
+              167.5,
+              150,
+              365
+            ],
+            "size": [
+              335,
+              300,
+              365
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 44,
+              "min": 38,
+              "p01": 38,
+              "samples": 18
+            },
+            "symmetry": [
+              false,
+              false,
+              false
+            ],
+            "plane_count": 11,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "body",
+              "z": 91.25,
+              "loops": 1,
+              "area": 1900,
+              "perimeter": 176,
+              "xy_min": [
+                113,
+                -130
+              ],
+              "xy_max": [
+                151,
+                -80
+              ],
+              "size": [
+                38,
+                50
+              ]
+            },
+            {
+              "part": "body",
+              "z": 182.5,
+              "loops": 1,
+              "area": 1900,
+              "perimeter": 176,
+              "xy_min": [
+                113,
+                -130
+              ],
+              "xy_max": [
+                151,
+                -80
+              ],
+              "size": [
+                38,
+                50
+              ]
+            },
+            {
+              "part": "body",
+              "z": 273.75,
+              "loops": 1,
+              "area": 1900,
+              "perimeter": 176,
+              "xy_min": [
+                113,
+                -130
+              ],
+              "xy_max": [
+                151,
+                -80
+              ],
+              "size": [
+                38,
+                50
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "gantry",
+          "invariants": {
+            "verts": 8,
+            "faces": 6,
+            "tris": 12,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 451920,
+            "surface_area": 47476,
+            "bbox_min": [
+              -156,
+              -125,
+              294
+            ],
+            "bbox_max": [
+              113,
+              -85,
+              336
+            ],
+            "size": [
+              269,
+              40,
+              42
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 42,
+              "min": 40,
+              "p01": 40,
+              "samples": 6
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 6,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "gantry",
+              "z": 304.5,
+              "loops": 1,
+              "area": 10760,
+              "perimeter": 618,
+              "xy_min": [
+                -156,
+                -125
+              ],
+              "xy_max": [
+                113,
+                -85
+              ],
+              "size": [
+                269,
+                40
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 315,
+              "loops": 1,
+              "area": 10760,
+              "perimeter": 618,
+              "xy_min": [
+                -156,
+                -125
+              ],
+              "xy_max": [
+                113,
+                -85
+              ],
+              "size": [
+                269,
+                40
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 325.5,
+              "loops": 1,
+              "area": 10760,
+              "perimeter": 618,
+              "xy_min": [
+                -156,
+                -125
+              ],
+              "xy_max": [
+                113,
+                -85
+              ],
+              "size": [
+                269,
+                40
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "screen",
+          "invariants": {
+            "verts": 26,
+            "faces": 20,
+            "tris": 48,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 30456,
+            "surface_area": 8820,
+            "bbox_min": [
+              95,
+              130,
+              44
+            ],
+            "bbox_max": [
+              155,
+              147,
+              113
+            ],
+            "size": [
+              60,
+              17,
+              69
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 18,
+              "min": 10,
+              "p01": 10,
+              "samples": 20
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 12,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "screen",
+              "z": 61.25,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                119,
+                135
+              ],
+              "xy_max": [
+                131,
+                147
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 78.5,
+              "loops": 1,
+              "area": 600,
+              "perimeter": 140,
+              "xy_min": [
+                95,
+                130
+              ],
+              "xy_max": [
+                155,
+                140
+              ],
+              "size": [
+                60,
+                10
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 95.75,
+              "loops": 1,
+              "area": 600,
+              "perimeter": 140,
+              "xy_min": [
+                95,
+                130
+              ],
+              "xy_max": [
+                155,
+                140
+              ],
+              "size": [
+                60,
+                10
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "toolhead",
+          "invariants": {
+            "verts": 56,
+            "faces": 108,
+            "tris": 108,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 385114.112,
+            "surface_area": 35332.544,
+            "bbox_min": [
+              -52,
+              -85,
+              150
+            ],
+            "bbox_max": [
+              12,
+              -27,
+              320
+            ],
+            "size": [
+              64,
+              58,
+              170
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 64,
+              "min": 15.863,
+              "p01": 15.863,
+              "samples": 108
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 7,
+            "cylinder_count": 1,
+            "cylinders": [
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 16,
+                "height": 70
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "toolhead",
+              "z": 192.5,
+              "loops": 1,
+              "area": 198.773,
+              "perimeter": 50.122,
+              "xy_min": [
+                -28,
+                -64
+              ],
+              "xy_max": [
+                -12,
+                -48
+              ],
+              "size": [
+                16,
+                16
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 235,
+              "loops": 1,
+              "area": 3712,
+              "perimeter": 244,
+              "xy_min": [
+                -52,
+                -85
+              ],
+              "xy_max": [
+                12,
+                -27
+              ],
+              "size": [
+                64,
+                58
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 277.5,
+              "loops": 1,
+              "area": 3712,
+              "perimeter": 244,
+              "xy_min": [
+                -52,
+                -85
+              ],
+              "xy_max": [
+                12,
+                -27
+              ],
+              "size": [
+                64,
+                58
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": [
+          {
+            "a": "bed",
+            "b": "body",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "gantry",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "screen",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "gantry",
+            "b": "toolhead",
+            "kind": "FlushContact",
+            "min_distance": 0
+          }
+        ]
+      },
+      "clearance": [
+        {
+          "a": "bed",
+          "b": "body",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "bed",
+          "b": "gantry",
+          "kind": "CLEAR",
+          "min_distance": 216
+        },
+        {
+          "a": "bed",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 40.311
+        },
+        {
+          "a": "bed",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 72
+        },
+        {
+          "a": "body",
+          "b": "gantry",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "screen",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 101
+        },
+        {
+          "a": "gantry",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 281.045
+        },
+        {
+          "a": "gantry",
+          "b": "toolhead",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "screen",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 207.333
+        }
+      ],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/a1-sculta.pipe",
+      "kind": "twin",
+      "file": "a1-sculta.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "bed",
+          "invariants": {
+            "verts": 26,
+            "faces": 20,
+            "tris": 48,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 1196288,
+            "surface_area": 164704,
+            "bbox_min": [
+              -128,
+              -140,
+              50
+            ],
+            "bbox_max": [
+              128,
+              128,
+              100
+            ],
+            "size": [
+              256,
+              268,
+              50
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 80,
+              "min": 8,
+              "p01": 8,
+              "samples": 20
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 12,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "bed",
+              "z": 62.5,
+              "loops": 1,
+              "area": 16000,
+              "perimeter": 560,
+              "xy_min": [
+                -40,
+                -140
+              ],
+              "xy_max": [
+                40,
+                60
+              ],
+              "size": [
+                80,
+                200
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 75,
+              "loops": 1,
+              "area": 16000,
+              "perimeter": 560,
+              "xy_min": [
+                -40,
+                -140
+              ],
+              "xy_max": [
+                40,
+                60
+              ],
+              "size": [
+                80,
+                200
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 87.5,
+              "loops": 1,
+              "area": 16000,
+              "perimeter": 560,
+              "xy_min": [
+                -40,
+                -140
+              ],
+              "xy_max": [
+                40,
+                60
+              ],
+              "size": [
+                80,
+                200
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "body",
+          "invariants": {
+            "verts": 24,
+            "faces": 44,
+            "tris": 44,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 9519000,
+            "surface_area": 536000,
+            "bbox_min": [
+              -210,
+              -190,
+              0
+            ],
+            "bbox_max": [
+              210,
+              190,
+              430
+            ],
+            "size": [
+              420,
+              380,
+              430
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 50,
+              "min": 45,
+              "p01": 45,
+              "samples": 44
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "body",
+              "z": 107.5,
+              "loops": 2,
+              "area": 4050,
+              "perimeter": 360,
+              "xy_min": [
+                -192.5,
+                -172.5
+              ],
+              "xy_max": [
+                192.5,
+                -127.5
+              ],
+              "size": [
+                385,
+                45
+              ]
+            },
+            {
+              "part": "body",
+              "z": 215,
+              "loops": 2,
+              "area": 4050,
+              "perimeter": 360,
+              "xy_min": [
+                -192.5,
+                -172.5
+              ],
+              "xy_max": [
+                192.5,
+                -127.5
+              ],
+              "size": [
+                385,
+                45
+              ]
+            },
+            {
+              "part": "body",
+              "z": 322.5,
+              "loops": 2,
+              "area": 4050,
+              "perimeter": 360,
+              "xy_min": [
+                -192.5,
+                -172.5
+              ],
+              "xy_max": [
+                192.5,
+                -127.5
+              ],
+              "size": [
+                385,
+                45
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "gantry",
+          "invariants": {
+            "verts": 8,
+            "faces": 6,
+            "tris": 12,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 796500,
+            "surface_area": 67350,
+            "bbox_min": [
+              -147.5,
+              -172.5,
+              360
+            ],
+            "bbox_max": [
+              147.5,
+              -127.5,
+              420
+            ],
+            "size": [
+              295,
+              45,
+              60
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 60,
+              "min": 45,
+              "p01": 45,
+              "samples": 6
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 6,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "gantry",
+              "z": 375,
+              "loops": 1,
+              "area": 13275,
+              "perimeter": 680,
+              "xy_min": [
+                -147.5,
+                -172.5
+              ],
+              "xy_max": [
+                147.5,
+                -127.5
+              ],
+              "size": [
+                295,
+                45
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 390,
+              "loops": 1,
+              "area": 13275,
+              "perimeter": 680,
+              "xy_min": [
+                -147.5,
+                -172.5
+              ],
+              "xy_max": [
+                147.5,
+                -127.5
+              ],
+              "size": [
+                295,
+                45
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 405,
+              "loops": 1,
+              "area": 13275,
+              "perimeter": 680,
+              "xy_min": [
+                -147.5,
+                -172.5
+              ],
+              "xy_max": [
+                147.5,
+                -127.5
+              ],
+              "size": [
+                295,
+                45
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "screen",
+          "invariants": {
+            "verts": 32,
+            "faces": 24,
+            "tris": 60,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 124340,
+            "surface_area": 23953,
+            "bbox_min": [
+              110,
+              163,
+              50
+            ],
+            "bbox_max": [
+              220,
+              186,
+              152.5
+            ],
+            "size": [
+              110,
+              23,
+              102.5
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 16,
+              "min": 14,
+              "p01": 14,
+              "samples": 24
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 12,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "screen",
+              "z": 75.625,
+              "loops": 1,
+              "area": 256,
+              "perimeter": 64,
+              "xy_min": [
+                157,
+                170
+              ],
+              "xy_max": [
+                173,
+                186
+              ],
+              "size": [
+                16,
+                16
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 101.25,
+              "loops": 1,
+              "area": 1540,
+              "perimeter": 248,
+              "xy_min": [
+                110,
+                163
+              ],
+              "xy_max": [
+                220,
+                177
+              ],
+              "size": [
+                110,
+                14
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 126.875,
+              "loops": 1,
+              "area": 1540,
+              "perimeter": 248,
+              "xy_min": [
+                110,
+                163
+              ],
+              "xy_max": [
+                220,
+                177
+              ],
+              "size": [
+                110,
+                14
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "toolhead",
+          "invariants": {
+            "verts": 56,
+            "faces": 108,
+            "tris": 108,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 975188.653,
+            "surface_area": 66466.478,
+            "bbox_min": [
+              -45,
+              -127.5,
+              100
+            ],
+            "bbox_max": [
+              45,
+              -52.5,
+              360
+            ],
+            "size": [
+              90,
+              75,
+              260
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 90,
+              "min": 17.846,
+              "p01": 17.846,
+              "samples": 108
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 7,
+            "cylinder_count": 1,
+            "cylinders": [
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 18,
+                "height": 120
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "toolhead",
+              "z": 165,
+              "loops": 1,
+              "area": 251.572,
+              "perimeter": 56.387,
+              "xy_min": [
+                -9,
+                -99
+              ],
+              "xy_max": [
+                9,
+                -81
+              ],
+              "size": [
+                18,
+                18
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 230,
+              "loops": 1,
+              "area": 6750,
+              "perimeter": 330,
+              "xy_min": [
+                -45,
+                -127.5
+              ],
+              "xy_max": [
+                45,
+                -52.5
+              ],
+              "size": [
+                90,
+                75
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 295,
+              "loops": 1,
+              "area": 6750,
+              "perimeter": 330,
+              "xy_min": [
+                -45,
+                -127.5
+              ],
+              "xy_max": [
+                45,
+                -52.5
+              ],
+              "size": [
+                90,
+                75
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": [
+          {
+            "a": "bed",
+            "b": "body",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "bed",
+            "b": "toolhead",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "gantry",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "screen",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "gantry",
+            "b": "toolhead",
+            "kind": "FlushContact",
+            "min_distance": 0
+          }
+        ]
+      },
+      "clearance": [
+        {
+          "a": "bed",
+          "b": "body",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "bed",
+          "b": "gantry",
+          "kind": "CLEAR",
+          "min_distance": 260
+        },
+        {
+          "a": "bed",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 35
+        },
+        {
+          "a": "bed",
+          "b": "toolhead",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "gantry",
+          "kind": "INTERSECTING",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "screen",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 50
+        },
+        {
+          "a": "gantry",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 356.997
+        },
+        {
+          "a": "gantry",
+          "b": "toolhead",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "screen",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 234.993
+        }
+      ],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/ams-lite-sculta.pipe",
+      "kind": "twin",
+      "file": "ams-lite-sculta.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "coil_0",
+          "invariants": {
+            "verts": 128,
+            "faces": 128,
+            "tris": 256,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 586581.973,
+            "surface_area": 52912.722,
+            "bbox_min": [
+              -18,
+              -171,
+              176
+            ],
+            "bbox_max": [
+              18,
+              -23,
+              324
+            ],
+            "size": [
+              36,
+              148,
+              148
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 46.86,
+              "min": 36,
+              "p01": 36,
+              "samples": 128
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 2,
+            "cylinder_count": 2,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+x",
+                "diameter": 32,
+                "height": 36
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+x",
+                "diameter": 148,
+                "height": 36
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "coil_0",
+              "z": 213,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                -160.727
+              ],
+              "xy_max": [
+                18,
+                -33.273
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            },
+            {
+              "part": "coil_0",
+              "z": 250,
+              "loops": 2,
+              "area": 4176,
+              "perimeter": 376,
+              "xy_min": [
+                -18,
+                -171
+              ],
+              "xy_max": [
+                18,
+                -23
+              ],
+              "size": [
+                36,
+                148
+              ]
+            },
+            {
+              "part": "coil_0",
+              "z": 287,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                -160.727
+              ],
+              "xy_max": [
+                18,
+                -33.273
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "coil_1",
+          "invariants": {
+            "verts": 128,
+            "faces": 128,
+            "tris": 256,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 586581.973,
+            "surface_area": 52912.722,
+            "bbox_min": [
+              -18,
+              23,
+              176
+            ],
+            "bbox_max": [
+              18,
+              171,
+              324
+            ],
+            "size": [
+              36,
+              148,
+              148
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 46.86,
+              "min": 36,
+              "p01": 36,
+              "samples": 128
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 2,
+            "cylinder_count": 2,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+x",
+                "diameter": 32,
+                "height": 36
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+x",
+                "diameter": 148,
+                "height": 36
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "coil_1",
+              "z": 213,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                33.273
+              ],
+              "xy_max": [
+                18,
+                160.727
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            },
+            {
+              "part": "coil_1",
+              "z": 250,
+              "loops": 2,
+              "area": 4176,
+              "perimeter": 376,
+              "xy_min": [
+                -18,
+                23
+              ],
+              "xy_max": [
+                18,
+                171
+              ],
+              "size": [
+                36,
+                148
+              ]
+            },
+            {
+              "part": "coil_1",
+              "z": 287,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                33.273
+              ],
+              "xy_max": [
+                18,
+                160.727
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "coil_2",
+          "invariants": {
+            "verts": 128,
+            "faces": 128,
+            "tris": 256,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 586581.973,
+            "surface_area": 52912.722,
+            "bbox_min": [
+              -18,
+              -171,
+              26
+            ],
+            "bbox_max": [
+              18,
+              -23,
+              174
+            ],
+            "size": [
+              36,
+              148,
+              148
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 36,
+              "min": 36,
+              "p01": 36,
+              "samples": 127
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 2,
+            "cylinder_count": 2,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+x",
+                "diameter": 32,
+                "height": 36
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+x",
+                "diameter": 148,
+                "height": 36
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "coil_2",
+              "z": 63,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                -160.727
+              ],
+              "xy_max": [
+                18,
+                -33.273
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            },
+            {
+              "part": "coil_2",
+              "z": 100,
+              "loops": 2,
+              "area": 4176,
+              "perimeter": 376,
+              "xy_min": [
+                -18,
+                -171
+              ],
+              "xy_max": [
+                18,
+                -23
+              ],
+              "size": [
+                36,
+                148
+              ]
+            },
+            {
+              "part": "coil_2",
+              "z": 137,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                -160.727
+              ],
+              "xy_max": [
+                18,
+                -33.273
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "coil_3",
+          "invariants": {
+            "verts": 128,
+            "faces": 128,
+            "tris": 256,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 586581.973,
+            "surface_area": 52912.722,
+            "bbox_min": [
+              -18,
+              23,
+              26
+            ],
+            "bbox_max": [
+              18,
+              171,
+              174
+            ],
+            "size": [
+              36,
+              148,
+              148
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 36,
+              "min": 36,
+              "p01": 36,
+              "samples": 127
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 2,
+            "cylinder_count": 2,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+x",
+                "diameter": 32,
+                "height": 36
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+x",
+                "diameter": 148,
+                "height": 36
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "coil_3",
+              "z": 63,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                33.273
+              ],
+              "xy_max": [
+                18,
+                160.727
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            },
+            {
+              "part": "coil_3",
+              "z": 100,
+              "loops": 2,
+              "area": 4176,
+              "perimeter": 376,
+              "xy_min": [
+                -18,
+                23
+              ],
+              "xy_max": [
+                18,
+                171
+              ],
+              "size": [
+                36,
+                148
+              ]
+            },
+            {
+              "part": "coil_3",
+              "z": 137,
+              "loops": 1,
+              "area": 4588.327,
+              "perimeter": 326.907,
+              "xy_min": [
+                -18,
+                33.273
+              ],
+              "xy_max": [
+                18,
+                160.727
+              ],
+              "size": [
+                36,
+                127.454
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "frame",
+          "invariants": {
+            "verts": 51,
+            "faces": 98,
+            "tris": 98,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 771879,
+            "surface_area": 152950,
+            "bbox_min": [
+              -81,
+              -184.5,
+              0
+            ],
+            "bbox_max": [
+              38.5,
+              184.5,
+              317
+            ],
+            "size": [
+              119.5,
+              369,
+              317
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 22,
+              "min": 11,
+              "p01": 11,
+              "samples": 98
+            },
+            "symmetry": [
+              false,
+              true,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "frame",
+              "z": 79.25,
+              "loops": 2,
+              "area": 968,
+              "perimeter": 176,
+              "xy_min": [
+                -81,
+                -147
+              ],
+              "xy_max": [
+                -59,
+                147
+              ],
+              "size": [
+                22,
+                294
+              ]
+            },
+            {
+              "part": "frame",
+              "z": 158.5,
+              "loops": 2,
+              "area": 968,
+              "perimeter": 176,
+              "xy_min": [
+                -81,
+                -147
+              ],
+              "xy_max": [
+                -59,
+                147
+              ],
+              "size": [
+                22,
+                294
+              ]
+            },
+            {
+              "part": "frame",
+              "z": 237.75,
+              "loops": 2,
+              "area": 968,
+              "perimeter": 176,
+              "xy_min": [
+                -81,
+                -147
+              ],
+              "xy_max": [
+                -59,
+                147
+              ],
+              "size": [
+                22,
+                294
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [
+        {
+          "a": "coil_0",
+          "b": "coil_1",
+          "kind": "CLEAR",
+          "min_distance": 46
+        },
+        {
+          "a": "coil_0",
+          "b": "coil_2",
+          "kind": "CLEAR",
+          "min_distance": 2
+        },
+        {
+          "a": "coil_0",
+          "b": "coil_3",
+          "kind": "CLEAR",
+          "min_distance": 97.836
+        },
+        {
+          "a": "coil_0",
+          "b": "frame",
+          "kind": "CLEAR",
+          "min_distance": 2
+        },
+        {
+          "a": "coil_1",
+          "b": "coil_2",
+          "kind": "CLEAR",
+          "min_distance": 97.836
+        },
+        {
+          "a": "coil_1",
+          "b": "coil_3",
+          "kind": "CLEAR",
+          "min_distance": 2
+        },
+        {
+          "a": "coil_1",
+          "b": "frame",
+          "kind": "CLEAR",
+          "min_distance": 2
+        },
+        {
+          "a": "coil_2",
+          "b": "coil_3",
+          "kind": "CLEAR",
+          "min_distance": 46
+        },
+        {
+          "a": "coil_2",
+          "b": "frame",
+          "kind": "CLEAR",
+          "min_distance": 15
+        },
+        {
+          "a": "coil_3",
+          "b": "frame",
+          "kind": "CLEAR",
+          "min_distance": 15
+        }
+      ],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/p1s-sculta.pipe",
+      "kind": "twin",
+      "file": "p1s-sculta.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "bed",
+          "invariants": {
+            "verts": 24,
+            "faces": 18,
+            "tris": 44,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 1047888,
+            "surface_area": 154944,
+            "bbox_min": [
+              -128,
+              -128,
+              40
+            ],
+            "bbox_max": [
+              128,
+              128,
+              76
+            ],
+            "size": [
+              256,
+              256,
+              36
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 36,
+              "min": 8,
+              "p01": 8,
+              "samples": 18
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 11,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "bed",
+              "z": 49,
+              "loops": 1,
+              "area": 18700,
+              "perimeter": 560,
+              "xy_min": [
+                -55,
+                -105
+              ],
+              "xy_max": [
+                55,
+                65
+              ],
+              "size": [
+                110,
+                170
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 58,
+              "loops": 1,
+              "area": 18700,
+              "perimeter": 560,
+              "xy_min": [
+                -55,
+                -105
+              ],
+              "xy_max": [
+                55,
+                65
+              ],
+              "size": [
+                110,
+                170
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 67,
+              "loops": 1,
+              "area": 18700,
+              "perimeter": 560,
+              "xy_min": [
+                -55,
+                -105
+              ],
+              "xy_max": [
+                55,
+                65
+              ],
+              "size": [
+                110,
+                170
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "body",
+          "invariants": {
+            "verts": 49,
+            "faces": 94,
+            "tris": 94,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 23574322,
+            "surface_area": 1530574,
+            "bbox_min": [
+              -194.5,
+              -194.5,
+              0
+            ],
+            "bbox_max": [
+              194.5,
+              194.5,
+              457
+            ],
+            "size": [
+              389,
+              389,
+              457
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 389,
+              "min": 24,
+              "p01": 24,
+              "samples": 92
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 11,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "body",
+              "z": 114.25,
+              "loops": 1,
+              "area": 29776,
+              "perimeter": 2286,
+              "xy_min": [
+                -194.5,
+                -194.5
+              ],
+              "xy_max": [
+                194.5,
+                194.5
+              ],
+              "size": [
+                389,
+                389
+              ]
+            },
+            {
+              "part": "body",
+              "z": 228.5,
+              "loops": 1,
+              "area": 29776,
+              "perimeter": 2286,
+              "xy_min": [
+                -194.5,
+                -194.5
+              ],
+              "xy_max": [
+                194.5,
+                194.5
+              ],
+              "size": [
+                389,
+                389
+              ]
+            },
+            {
+              "part": "body",
+              "z": 342.75,
+              "loops": 1,
+              "area": 29776,
+              "perimeter": 2286,
+              "xy_min": [
+                -194.5,
+                -194.5
+              ],
+              "xy_max": [
+                194.5,
+                194.5
+              ],
+              "size": [
+                389,
+                389
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "gantry",
+          "invariants": {
+            "verts": 8,
+            "faces": 6,
+            "tris": 12,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 559440,
+            "surface_area": 57972,
+            "bbox_min": [
+              -166.5,
+              -160,
+              299
+            ],
+            "bbox_max": [
+              166.5,
+              -120,
+              341
+            ],
+            "size": [
+              333,
+              40,
+              42
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 42,
+              "min": 40,
+              "p01": 40,
+              "samples": 6
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 6,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "gantry",
+              "z": 309.5,
+              "loops": 1,
+              "area": 13320,
+              "perimeter": 746,
+              "xy_min": [
+                -166.5,
+                -160
+              ],
+              "xy_max": [
+                166.5,
+                -120
+              ],
+              "size": [
+                333,
+                40
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 320,
+              "loops": 1,
+              "area": 13320,
+              "perimeter": 746,
+              "xy_min": [
+                -166.5,
+                -160
+              ],
+              "xy_max": [
+                166.5,
+                -120
+              ],
+              "size": [
+                333,
+                40
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 330.5,
+              "loops": 1,
+              "area": 13320,
+              "perimeter": 746,
+              "xy_min": [
+                -166.5,
+                -160
+              ],
+              "xy_max": [
+                166.5,
+                -120
+              ],
+              "size": [
+                333,
+                40
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "screen",
+          "invariants": {
+            "verts": 26,
+            "faces": 20,
+            "tris": 48,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 30456,
+            "surface_area": 8820,
+            "bbox_min": [
+              102,
+              173,
+              40
+            ],
+            "bbox_max": [
+              162,
+              190,
+              109
+            ],
+            "size": [
+              60,
+              17,
+              69
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 18,
+              "min": 10,
+              "p01": 10,
+              "samples": 20
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 12,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "screen",
+              "z": 57.25,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                126,
+                178
+              ],
+              "xy_max": [
+                138,
+                190
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 74.5,
+              "loops": 1,
+              "area": 600,
+              "perimeter": 140,
+              "xy_min": [
+                102,
+                173
+              ],
+              "xy_max": [
+                162,
+                183
+              ],
+              "size": [
+                60,
+                10
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 91.75,
+              "loops": 1,
+              "area": 600,
+              "perimeter": 140,
+              "xy_min": [
+                102,
+                173
+              ],
+              "xy_max": [
+                162,
+                183
+              ],
+              "size": [
+                60,
+                10
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "toolhead",
+          "invariants": {
+            "verts": 56,
+            "faces": 108,
+            "tris": 108,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 419914.112,
+            "surface_area": 37228.544,
+            "bbox_min": [
+              -35,
+              -120,
+              150
+            ],
+            "bbox_max": [
+              35,
+              -62,
+              320
+            ],
+            "size": [
+              70,
+              58,
+              170
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 70,
+              "min": 15.863,
+              "p01": 15.863,
+              "samples": 108
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 7,
+            "cylinder_count": 1,
+            "cylinders": [
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 16,
+                "height": 70
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "toolhead",
+              "z": 192.5,
+              "loops": 1,
+              "area": 198.773,
+              "perimeter": 50.122,
+              "xy_min": [
+                -8,
+                -99
+              ],
+              "xy_max": [
+                8,
+                -83
+              ],
+              "size": [
+                16,
+                16
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 235,
+              "loops": 1,
+              "area": 4060,
+              "perimeter": 256,
+              "xy_min": [
+                -35,
+                -120
+              ],
+              "xy_max": [
+                35,
+                -62
+              ],
+              "size": [
+                70,
+                58
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 277.5,
+              "loops": 1,
+              "area": 4060,
+              "perimeter": 256,
+              "xy_min": [
+                -35,
+                -120
+              ],
+              "xy_max": [
+                35,
+                -62
+              ],
+              "size": [
+                70,
+                58
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": [
+          {
+            "a": "bed",
+            "b": "body",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "gantry",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "screen",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "gantry",
+            "b": "toolhead",
+            "kind": "FlushContact",
+            "min_distance": 0
+          }
+        ]
+      },
+      "clearance": [
+        {
+          "a": "bed",
+          "b": "body",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "bed",
+          "b": "gantry",
+          "kind": "CLEAR",
+          "min_distance": 223
+        },
+        {
+          "a": "bed",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 45
+        },
+        {
+          "a": "bed",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 74
+        },
+        {
+          "a": "body",
+          "b": "gantry",
+          "kind": "INTERSECTING",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "screen",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 50.5
+        },
+        {
+          "a": "gantry",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 349.212
+        },
+        {
+          "a": "gantry",
+          "b": "toolhead",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "screen",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 268.393
+        }
+      ],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/x1c-sculta.pipe",
+      "kind": "twin",
+      "file": "x1c-sculta.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "bed",
+          "invariants": {
+            "verts": 24,
+            "faces": 18,
+            "tris": 44,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 1047888,
+            "surface_area": 154944,
+            "bbox_min": [
+              -128,
+              -128,
+              40
+            ],
+            "bbox_max": [
+              128,
+              128,
+              76
+            ],
+            "size": [
+              256,
+              256,
+              36
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 36,
+              "min": 8,
+              "p01": 8,
+              "samples": 18
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 11,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "bed",
+              "z": 49,
+              "loops": 1,
+              "area": 18700,
+              "perimeter": 560,
+              "xy_min": [
+                -55,
+                -105
+              ],
+              "xy_max": [
+                55,
+                65
+              ],
+              "size": [
+                110,
+                170
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 58,
+              "loops": 1,
+              "area": 18700,
+              "perimeter": 560,
+              "xy_min": [
+                -55,
+                -105
+              ],
+              "xy_max": [
+                55,
+                65
+              ],
+              "size": [
+                110,
+                170
+              ]
+            },
+            {
+              "part": "bed",
+              "z": 67,
+              "loops": 1,
+              "area": 18700,
+              "perimeter": 560,
+              "xy_min": [
+                -55,
+                -105
+              ],
+              "xy_max": [
+                55,
+                65
+              ],
+              "size": [
+                110,
+                170
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "body",
+          "invariants": {
+            "verts": 49,
+            "faces": 94,
+            "tris": 94,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 23574322,
+            "surface_area": 1530574,
+            "bbox_min": [
+              -194.5,
+              -194.5,
+              0
+            ],
+            "bbox_max": [
+              194.5,
+              194.5,
+              457
+            ],
+            "size": [
+              389,
+              389,
+              457
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 389,
+              "min": 24,
+              "p01": 24,
+              "samples": 92
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 11,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "body",
+              "z": 114.25,
+              "loops": 1,
+              "area": 29776,
+              "perimeter": 2286,
+              "xy_min": [
+                -194.5,
+                -194.5
+              ],
+              "xy_max": [
+                194.5,
+                194.5
+              ],
+              "size": [
+                389,
+                389
+              ]
+            },
+            {
+              "part": "body",
+              "z": 228.5,
+              "loops": 1,
+              "area": 29776,
+              "perimeter": 2286,
+              "xy_min": [
+                -194.5,
+                -194.5
+              ],
+              "xy_max": [
+                194.5,
+                194.5
+              ],
+              "size": [
+                389,
+                389
+              ]
+            },
+            {
+              "part": "body",
+              "z": 342.75,
+              "loops": 1,
+              "area": 29776,
+              "perimeter": 2286,
+              "xy_min": [
+                -194.5,
+                -194.5
+              ],
+              "xy_max": [
+                194.5,
+                194.5
+              ],
+              "size": [
+                389,
+                389
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "gantry",
+          "invariants": {
+            "verts": 8,
+            "faces": 6,
+            "tris": 12,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 559440,
+            "surface_area": 57972,
+            "bbox_min": [
+              -166.5,
+              -160,
+              299
+            ],
+            "bbox_max": [
+              166.5,
+              -120,
+              341
+            ],
+            "size": [
+              333,
+              40,
+              42
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 42,
+              "min": 40,
+              "p01": 40,
+              "samples": 6
+            },
+            "symmetry": [
+              true,
+              true,
+              true
+            ],
+            "plane_count": 6,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "gantry",
+              "z": 309.5,
+              "loops": 1,
+              "area": 13320,
+              "perimeter": 746,
+              "xy_min": [
+                -166.5,
+                -160
+              ],
+              "xy_max": [
+                166.5,
+                -120
+              ],
+              "size": [
+                333,
+                40
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 320,
+              "loops": 1,
+              "area": 13320,
+              "perimeter": 746,
+              "xy_min": [
+                -166.5,
+                -160
+              ],
+              "xy_max": [
+                166.5,
+                -120
+              ],
+              "size": [
+                333,
+                40
+              ]
+            },
+            {
+              "part": "gantry",
+              "z": 330.5,
+              "loops": 1,
+              "area": 13320,
+              "perimeter": 746,
+              "xy_min": [
+                -166.5,
+                -160
+              ],
+              "xy_max": [
+                166.5,
+                -120
+              ],
+              "size": [
+                333,
+                40
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "screen",
+          "invariants": {
+            "verts": 26,
+            "faces": 20,
+            "tris": 48,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 30456,
+            "surface_area": 8820,
+            "bbox_min": [
+              102,
+              173,
+              40
+            ],
+            "bbox_max": [
+              162,
+              190,
+              109
+            ],
+            "size": [
+              60,
+              17,
+              69
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 18,
+              "min": 10,
+              "p01": 10,
+              "samples": 20
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 12,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "screen",
+              "z": 57.25,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                126,
+                178
+              ],
+              "xy_max": [
+                138,
+                190
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 74.5,
+              "loops": 1,
+              "area": 600,
+              "perimeter": 140,
+              "xy_min": [
+                102,
+                173
+              ],
+              "xy_max": [
+                162,
+                183
+              ],
+              "size": [
+                60,
+                10
+              ]
+            },
+            {
+              "part": "screen",
+              "z": 91.75,
+              "loops": 1,
+              "area": 600,
+              "perimeter": 140,
+              "xy_min": [
+                102,
+                173
+              ],
+              "xy_max": [
+                162,
+                183
+              ],
+              "size": [
+                60,
+                10
+              ]
+            }
+          ],
+          "diagnostics": []
+        },
+        {
+          "name": "toolhead",
+          "invariants": {
+            "verts": 56,
+            "faces": 108,
+            "tris": 108,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 419914.112,
+            "surface_area": 37228.544,
+            "bbox_min": [
+              -35,
+              -120,
+              150
+            ],
+            "bbox_max": [
+              35,
+              -62,
+              320
+            ],
+            "size": [
+              70,
+              58,
+              170
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 70,
+              "min": 15.863,
+              "p01": 15.863,
+              "samples": 108
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 7,
+            "cylinder_count": 1,
+            "cylinders": [
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 16,
+                "height": 70
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "toolhead",
+              "z": 192.5,
+              "loops": 1,
+              "area": 198.773,
+              "perimeter": 50.122,
+              "xy_min": [
+                -8,
+                -99
+              ],
+              "xy_max": [
+                8,
+                -83
+              ],
+              "size": [
+                16,
+                16
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 235,
+              "loops": 1,
+              "area": 4060,
+              "perimeter": 256,
+              "xy_min": [
+                -35,
+                -120
+              ],
+              "xy_max": [
+                35,
+                -62
+              ],
+              "size": [
+                70,
+                58
+              ]
+            },
+            {
+              "part": "toolhead",
+              "z": 277.5,
+              "loops": 1,
+              "area": 4060,
+              "perimeter": 256,
+              "xy_min": [
+                -35,
+                -120
+              ],
+              "xy_max": [
+                35,
+                -62
+              ],
+              "size": [
+                70,
+                58
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": [
+          {
+            "a": "bed",
+            "b": "body",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "gantry",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "body",
+            "b": "screen",
+            "kind": "FlushContact",
+            "min_distance": 0
+          },
+          {
+            "a": "gantry",
+            "b": "toolhead",
+            "kind": "FlushContact",
+            "min_distance": 0
+          }
+        ]
+      },
+      "clearance": [
+        {
+          "a": "bed",
+          "b": "body",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "bed",
+          "b": "gantry",
+          "kind": "CLEAR",
+          "min_distance": 223
+        },
+        {
+          "a": "bed",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 45
+        },
+        {
+          "a": "bed",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 74
+        },
+        {
+          "a": "body",
+          "b": "gantry",
+          "kind": "INTERSECTING",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "screen",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "body",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 50.5
+        },
+        {
+          "a": "gantry",
+          "b": "screen",
+          "kind": "CLEAR",
+          "min_distance": 349.212
+        },
+        {
+          "a": "gantry",
+          "b": "toolhead",
+          "kind": "CONTACT",
+          "min_distance": 0
+        },
+        {
+          "a": "screen",
+          "b": "toolhead",
+          "kind": "CLEAR",
+          "min_distance": 268.393
+        }
+      ],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/first-layer.pipe",
+      "kind": "printable",
+      "file": "first-layer.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "first_layer_test",
+          "invariants": {
+            "verts": 392,
+            "faces": 780,
+            "tris": 780,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 11541.661,
+            "surface_area": 23280.245,
+            "bbox_min": [
+              -60,
+              -60,
+              0
+            ],
+            "bbox_max": [
+              60,
+              60,
+              1.6
+            ],
+            "size": [
+              120,
+              120,
+              1.6
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 1,
+              "min": 1,
+              "p01": 1,
+              "samples": 128
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 1,
+            "cylinders": [
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 120,
+                "height": 1
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "first_layer_test",
+              "z": 0.4,
+              "loops": 1,
+              "area": 11301.661,
+              "perimeter": 376.924,
+              "xy_min": [
+                -60,
+                -60
+              ],
+              "xy_max": [
+                60,
+                60
+              ],
+              "size": [
+                120,
+                120
+              ]
+            },
+            {
+              "part": "first_layer_test",
+              "z": 0.8,
+              "loops": 1,
+              "area": 11301.661,
+              "perimeter": 376.924,
+              "xy_min": [
+                -60,
+                -60
+              ],
+              "xy_max": [
+                60,
+                60
+              ],
+              "size": [
+                120,
+                120
+              ]
+            },
+            {
+              "part": "first_layer_test",
+              "z": 1.2,
+              "loops": 25,
+              "area": 400,
+              "perimeter": 500,
+              "xy_min": [
+                -40,
+                -37
+              ],
+              "xy_max": [
+                40,
+                37
+              ],
+              "size": [
+                80,
+                74
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/flow-test.pipe",
+      "kind": "printable",
+      "file": "flow-test.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "flow_test",
+          "invariants": {
+            "verts": 88,
+            "faces": 172,
+            "tris": 172,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 13143.55,
+            "surface_area": 19414,
+            "bbox_min": [
+              -85,
+              -17,
+              0
+            ],
+            "bbox_max": [
+              85,
+              17,
+              11
+            ],
+            "size": [
+              170,
+              34,
+              11
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 0.45,
+              "min": 0.45,
+              "p01": 0.45,
+              "samples": 128
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "flow_test",
+              "z": 2.75,
+              "loops": 10,
+              "area": 175.95,
+              "perimeter": 782,
+              "xy_min": [
+                -70,
+                -10
+              ],
+              "xy_max": [
+                70,
+                10
+              ],
+              "size": [
+                140,
+                20
+              ]
+            },
+            {
+              "part": "flow_test",
+              "z": 5.5,
+              "loops": 10,
+              "area": 175.95,
+              "perimeter": 782,
+              "xy_min": [
+                -70,
+                -10
+              ],
+              "xy_max": [
+                70,
+                10
+              ],
+              "size": [
+                140,
+                20
+              ]
+            },
+            {
+              "part": "flow_test",
+              "z": 8.25,
+              "loops": 10,
+              "area": 175.95,
+              "perimeter": 782,
+              "xy_min": [
+                -70,
+                -10
+              ],
+              "xy_max": [
+                70,
+                10
+              ],
+              "size": [
+                140,
+                20
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/nozzle-dock.pipe",
+      "kind": "printable",
+      "file": "nozzle-dock.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "nozzle_dock",
+          "invariants": {
+            "verts": 1017,
+            "faces": 2078,
+            "tris": 2078,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 21714.658,
+            "surface_area": 8888.452,
+            "bbox_min": [
+              -25,
+              -20,
+              0
+            ],
+            "bbox_max": [
+              25,
+              20,
+              14
+            ],
+            "size": [
+              50,
+              40,
+              14
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 14,
+              "min": 1.206,
+              "p01": 1.301,
+              "samples": 123
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 9,
+            "cylinder_count": 15,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 15.2,
+                "height": 11
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 15.2,
+                "height": 11
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 15.2,
+                "height": 11
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 1.6,
+                "height": 14
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "nozzle_dock",
+              "z": 3.5,
+              "loops": 16,
+              "area": 1435.143,
+              "perimeter": 383.248,
+              "xy_min": [
+                -25,
+                -20
+              ],
+              "xy_max": [
+                25,
+                20
+              ],
+              "size": [
+                50,
+                40
+              ]
+            },
+            {
+              "part": "nozzle_dock",
+              "z": 7,
+              "loops": 16,
+              "area": 1435.143,
+              "perimeter": 383.248,
+              "xy_min": [
+                -25,
+                -20
+              ],
+              "xy_max": [
+                25,
+                20
+              ],
+              "size": [
+                50,
+                40
+              ]
+            },
+            {
+              "part": "nozzle_dock",
+              "z": 10.5,
+              "loops": 16,
+              "area": 1435.143,
+              "perimeter": 383.248,
+              "xy_min": [
+                -25,
+                -20
+              ],
+              "xy_max": [
+                25,
+                20
+              ],
+              "size": [
+                50,
+                40
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/pa-tower.pipe",
+      "kind": "printable",
+      "file": "pa-tower.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "pa_tower",
+          "invariants": {
+            "verts": 1331,
+            "faces": 2658,
+            "tris": 2658,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 27565.115,
+            "surface_area": 18641.685,
+            "bbox_min": [
+              -75,
+              -10,
+              0
+            ],
+            "bbox_max": [
+              75,
+              10,
+              40.75
+            ],
+            "size": [
+              150,
+              20,
+              40.75
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 8,
+              "min": 2,
+              "p01": 2,
+              "samples": 128
+            },
+            "symmetry": [
+              false,
+              false,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 6,
+            "cylinders": [
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 12,
+                "height": 32.2
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 12,
+                "height": 33.4
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 12,
+                "height": 34.6
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 12,
+                "height": 35.8
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 12,
+                "height": 37
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+z",
+                "diameter": 12,
+                "height": 38.2
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "pa_tower",
+              "z": 10.188,
+              "loops": 6,
+              "area": 245.883,
+              "perimeter": 113.675,
+              "xy_min": [
+                -66,
+                -7.5
+              ],
+              "xy_max": [
+                61,
+                6
+              ],
+              "size": [
+                127,
+                13.5
+              ]
+            },
+            {
+              "part": "pa_tower",
+              "z": 20.375,
+              "loops": 6,
+              "area": 467.766,
+              "perimeter": 179.35,
+              "xy_min": [
+                -66,
+                -7.5
+              ],
+              "xy_max": [
+                61,
+                6
+              ],
+              "size": [
+                127,
+                13.5
+              ]
+            },
+            {
+              "part": "pa_tower",
+              "z": 30.563,
+              "loops": 6,
+              "area": 467.766,
+              "perimeter": 179.35,
+              "xy_min": [
+                -66,
+                -7.5
+              ],
+              "xy_max": [
+                61,
+                6
+              ],
+              "size": [
+                127,
+                13.5
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/spool-holder.pipe",
+      "kind": "printable",
+      "file": "spool-holder.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "spool_holder",
+          "invariants": {
+            "verts": 419,
+            "faces": 850,
+            "tris": 850,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 383410.314,
+            "surface_area": 56919.767,
+            "bbox_min": [
+              -45,
+              -35,
+              0
+            ],
+            "bbox_max": [
+              45,
+              115,
+              144
+            ],
+            "size": [
+              90,
+              150,
+              144
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 8,
+              "min": 5,
+              "p01": 5,
+              "samples": 124
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 13,
+            "cylinder_count": 6,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 5.2,
+                "height": 8
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 5.2,
+                "height": 8
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 5.2,
+                "height": 8
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+z",
+                "diameter": 5.2,
+                "height": 8
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+y",
+                "diameter": 68,
+                "height": 5
+              },
+              {
+                "kind": "boss",
+                "axis_label": "+y",
+                "diameter": 56,
+                "height": 80
+              }
+            ]
+          },
+          "sections": [
+            {
+              "part": "spool_holder",
+              "z": 36,
+              "loops": 1,
+              "area": 980,
+              "perimeter": 168,
+              "xy_min": [
+                -7,
+                -35
+              ],
+              "xy_max": [
+                7,
+                35
+              ],
+              "size": [
+                14,
+                70
+              ]
+            },
+            {
+              "part": "spool_holder",
+              "z": 72,
+              "loops": 1,
+              "area": 980,
+              "perimeter": 168,
+              "xy_min": [
+                -7,
+                -35
+              ],
+              "xy_max": [
+                7,
+                35
+              ],
+              "size": [
+                14,
+                70
+              ]
+            },
+            {
+              "part": "spool_holder",
+              "z": 108,
+              "loops": 1,
+              "area": 5696.513,
+              "perimeter": 435.212,
+              "xy_min": [
+                -33.803,
+                -35
+              ],
+              "xy_max": [
+                33.803,
+                115
+              ],
+              "size": [
+                67.606,
+                150
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/temp-tower-5.pipe",
+      "kind": "printable",
+      "file": "temp-tower-5.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "temp_tower_5",
+          "invariants": {
+            "verts": 40,
+            "faces": 76,
+            "tris": 76,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 7200,
+            "surface_area": 3264,
+            "bbox_min": [
+              -6,
+              -18,
+              0
+            ],
+            "bbox_max": [
+              6,
+              18,
+              50
+            ],
+            "size": [
+              12,
+              36,
+              50
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 12,
+              "min": 10,
+              "p01": 10,
+              "samples": 76
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "temp_tower_5",
+              "z": 12.5,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                -6,
+                -12
+              ],
+              "xy_max": [
+                6,
+                0
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "temp_tower_5",
+              "z": 25,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                -6,
+                -6
+              ],
+              "xy_max": [
+                6,
+                6
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "temp_tower_5",
+              "z": 37.5,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                -6,
+                0
+              ],
+              "xy_max": [
+                6,
+                12
+              ],
+              "size": [
+                12,
+                12
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/temp-tower-8.pipe",
+      "kind": "printable",
+      "file": "temp-tower-8.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "temp_tower_8",
+          "invariants": {
+            "verts": 64,
+            "faces": 124,
+            "tris": 124,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 11520,
+            "surface_area": 5136,
+            "bbox_min": [
+              -6,
+              -27,
+              0
+            ],
+            "bbox_max": [
+              6,
+              27,
+              80
+            ],
+            "size": [
+              12,
+              54,
+              80
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 12,
+              "min": 10,
+              "p01": 10,
+              "samples": 124
+            },
+            "symmetry": [
+              true,
+              false,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "temp_tower_8",
+              "z": 20,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                -6,
+                -21
+              ],
+              "xy_max": [
+                6,
+                -9
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "temp_tower_8",
+              "z": 40,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                -6,
+                -9
+              ],
+              "xy_max": [
+                6,
+                3
+              ],
+              "size": [
+                12,
+                12
+              ]
+            },
+            {
+              "part": "temp_tower_8",
+              "z": 60,
+              "loops": 1,
+              "area": 144,
+              "perimeter": 48,
+              "xy_min": [
+                -6,
+                3
+              ],
+              "xy_max": [
+                6,
+                15
+              ],
+              "size": [
+                12,
+                12
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scripts/parts/vfa-block.pipe",
+      "kind": "printable",
+      "file": "vfa-block.pipe",
+      "ok": true,
+      "parts": [
+        {
+          "name": "vfa_block",
+          "invariants": {
+            "verts": 96,
+            "faces": 188,
+            "tris": 188,
+            "watertight": true,
+            "non_manifold_edges": 0,
+            "boundary_edges": 0,
+            "degenerate_faces": 0,
+            "nan_verts": 0,
+            "components": 1,
+            "volume": 30520,
+            "surface_area": 13900,
+            "bbox_min": [
+              -35,
+              -12,
+              0
+            ],
+            "bbox_max": [
+              35,
+              12,
+              71
+            ],
+            "size": [
+              70,
+              24,
+              71
+            ]
+          },
+          "features": {
+            "wall_thickness": {
+              "median": 6,
+              "min": 2,
+              "p01": 2,
+              "samples": 128
+            },
+            "symmetry": [
+              true,
+              true,
+              false
+            ],
+            "plane_count": 16,
+            "cylinder_count": 0,
+            "cylinders": []
+          },
+          "sections": [
+            {
+              "part": "vfa_block",
+              "z": 17.75,
+              "loops": 1,
+              "area": 380,
+              "perimeter": 152,
+              "xy_min": [
+                -30,
+                -4
+              ],
+              "xy_max": [
+                30,
+                4
+              ],
+              "size": [
+                60,
+                8
+              ]
+            },
+            {
+              "part": "vfa_block",
+              "z": 35.5,
+              "loops": 1,
+              "area": 380,
+              "perimeter": 152,
+              "xy_min": [
+                -30,
+                -4
+              ],
+              "xy_max": [
+                30,
+                4
+              ],
+              "size": [
+                60,
+                8
+              ]
+            },
+            {
+              "part": "vfa_block",
+              "z": 53.25,
+              "loops": 1,
+              "area": 360,
+              "perimeter": 132,
+              "xy_min": [
+                -30,
+                -3
+              ],
+              "xy_max": [
+                30,
+                3
+              ],
+              "size": [
+                60,
+                6
+              ]
+            }
+          ],
+          "diagnostics": []
+        }
+      ],
+      "lint": {
+        "clean": true,
+        "findings": [],
+        "contacts": []
+      },
+      "clearance": [],
+      "diagnostics": []
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 name: Tests
 
-# T6-3 回归门禁：backend / collector / frontend 三组测试并行，任一失败即门禁失败。
+# T6-3 回归门禁：backend / collector / frontend / sculta 四组校验并行，任一失败即门禁失败。
 #
 # 说明：
 # - rtk 是本地开发机的输出过滤工具，CI 上不存在；CI 直接 `python -m pytest`
@@ -70,3 +70,25 @@ jobs:
       - name: Build frontend
         run: npm run build
         working-directory: frontend
+
+  sculta:
+    name: sculta assets + diagnostics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: tools/sculta/package-lock.json
+      - name: Install sculta build toolchain
+        run: npm ci
+        working-directory: tools/sculta
+      - name: Verify GLB/STL assets
+        run: npm run check
+        working-directory: tools/sculta
+      - name: Regenerate geometry diagnostics
+        run: npm run diagnose
+        working-directory: tools/sculta
+      - name: Ensure committed diagnostics are current
+        run: git diff --exit-code -- frontend/generated/sculta-diagnostics.json

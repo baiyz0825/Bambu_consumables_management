@@ -18,6 +18,7 @@
 - `/printers/[id]`：SSE 实时面板（温度/层数/风扇/灯/速度/HMS）、设备控制 Tab
 - 3D 孪生：A1 官方 CAD（STEP→GLB，25 部件）+ 参数化 AMS Lite；喷头/龙门随层升降、打印件随层生长（gcode 层索引驱动）、温度变色、HMS 按模块号红闪；摄影棚渐变背景 + IBL 布光
 - 多机型适配：`printer.model` 支持 A1 / A1 mini / P1P / P1S / X1 / X1C / X1E，按机型切换模型几何、床中心、待机位与 AMS 外观；新增 A1 mini 悬臂、P1S/X1C 封闭机箱 Sculta 示意 GLB，未知机型安全回退 A1
+- 几何诊断（T5-4）：构建期用 Sculta 对 13 个内置 `.pipe` 资产执行 inspect / lint / features / clearance / section，生成可复现报告；`/production/parts` 展示可打印件壁厚、截面、装配接触与能力边界
 - 设备控制 13 端点（`app/api/routers/controls.py`）：暂停/恢复/停止、速度、灯光、G-code 直发（白名单 + 温度上限）、轴移动/回零/挤出（打印中 409 拒绝）、AMS、校准
 
 ### 新增：HMS 故障诊断与采集字段扩充

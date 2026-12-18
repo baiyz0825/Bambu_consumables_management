@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "node build.mjs --check"
+    "check": "node build.mjs --check",
+    "diagnose": "node diagnose.mjs"
   },
   "devDependencies": {
     "sculta-3d": "0.4.7"
