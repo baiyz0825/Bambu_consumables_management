@@ -104,7 +104,15 @@ function ledText(mode) {
  * 上半部分是 3D 占位卡（后续替换数据面板区域时只动这里），
  * 下半部分是归一化状态的可读视图。所有字段都可能为 null，一律兜底为 "-"。
  */
-export function DetailRealtimePanel({ liveState, eventMeta, layerIndex = null, layerSource = null, printerModel = null }) {
+export function DetailRealtimePanel({
+  liveState,
+  eventMeta,
+  layerIndex = null,
+  layerSource = null,
+  printerModel = null,
+  geometry = null,
+  geometryArtifactId = null
+}) {
   const state = liveState && typeof liveState === "object" ? liveState : null;
   const hasData = Boolean(state);
 
@@ -134,11 +142,19 @@ export function DetailRealtimePanel({ liveState, eventMeta, layerIndex = null, l
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <TwinView state={state} layerIndex={layerIndex} printerModel={printerModel} />
+          <TwinView
+            state={state}
+            layerIndex={layerIndex}
+            printerModel={printerModel}
+            geometry={geometry}
+            artifactId={geometryArtifactId}
+          />
           <p className="mt-2 text-xs text-muted-foreground">
-            {layerIndex
-              ? `喷嘴位置来自 G-code 层索引（${layerIndex.count} 层${layerSource ? ` · ${layerSource}` : ""}），层内为匀速插值。`
-              : "未匹配到合盘产物，喷嘴位置为估算摆动。合盘并下发后会自动使用层索引。"}
+            {geometry && Array.isArray(geometry.objects) && geometry.objects.length > 0
+              ? `打印件为产物 3MF 的真实网格${geometry.truncated ? "（超大模型已按上限截断）" : ""}，随层数逐层生长。`
+              : layerIndex
+                ? `喷嘴位置来自 G-code 层索引（${layerIndex.count} 层${layerSource ? ` · ${layerSource}` : ""}），层内为匀速插值；打印件为示意方块。`
+                : "未匹配到合盘产物，喷嘴位置为估算摆动。合盘并下发后会自动使用层索引与真实几何。"}
           </p>
           {state?.hms?.length ? (
             <p className="mt-1 text-xs text-[#ff3b30]">

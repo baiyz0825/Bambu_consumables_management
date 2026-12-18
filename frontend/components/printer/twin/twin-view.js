@@ -23,6 +23,7 @@ import { A1GlbModel } from "./a1-glb-model";
 import { AmsLiteModel } from "./ams-lite-model";
 import { ModelBoundary } from "./model-boundary";
 import { resolveModelEntry } from "./model-manifest";
+import { PrintedObject } from "./printed-object";
 
 /** 机型 id → 组件实现（GLB 版 / 参数化回退 / 需叠加的配件模型）。 */
 const MODEL_IMPLEMENTATIONS = {
@@ -34,9 +35,22 @@ const MODEL_IMPLEMENTATIONS = {
   }
 };
 
-export function TwinView({ state, layerIndex = null, printerModel = null }) {
+/**
+ * 真实打印件几何（T3-2）：
+ * - `geometry`（`GET /artifacts/{id}/geometry` 的 payload）非空且含对象时，
+ *   用真实网格渲染打印件（PrintedObject），并隐藏各机型的示意方块；
+ * - `artifactId` 存在但 geometry 未就绪 → 几何在加载中：保留示意方块，
+ *   角标注明「几何加载中」，不闪黑；
+ * - 两者都缺 → 沿用示意方块（标注「示意」）。
+ */
+export function TwinView({ state, layerIndex = null, printerModel = null, geometry = null, artifactId = null }) {
   const entry = resolveModelEntry(printerModel);
   const impl = MODEL_IMPLEMENTATIONS[entry.id] ?? MODEL_IMPLEMENTATIONS.a1;
+
+  const geometryReady = Boolean(
+    geometry && Array.isArray(geometry.objects) && geometry.objects.length > 0
+  );
+  const geometryPending = !geometryReady && Boolean(artifactId);
 
   const [mode, setMode] = useState("checking");
 
@@ -97,17 +111,19 @@ export function TwinView({ state, layerIndex = null, printerModel = null }) {
 
         {usingGlb ? (
           <ModelBoundary
-            fallback={<ProceduralModel state={state} layerIndex={layerIndex} />}
+            fallback={<ProceduralModel state={state} layerIndex={layerIndex} hidePart={geometryReady} />}
             onError={() => setMode("procedural")}
           >
             <Suspense fallback={null}>
-              <GlbModel state={state} layerIndex={layerIndex} />
+              <GlbModel state={state} layerIndex={layerIndex} hidePart={geometryReady} />
               {AccessoryModel ? <AccessoryModel state={state} /> : null}
             </Suspense>
           </ModelBoundary>
         ) : (
-          <ProceduralModel state={state} layerIndex={layerIndex} />
+          <ProceduralModel state={state} layerIndex={layerIndex} hidePart={geometryReady} />
         )}
+
+        {geometryReady ? <PrintedObject geometry={geometry} layerIndex={layerIndex} state={state} /> : null}
 
         <ContactShadows
           position={[0, -85, 0]}
@@ -131,6 +147,11 @@ export function TwinView({ state, layerIndex = null, printerModel = null }) {
       </div>
       <div className="pointer-events-none absolute right-3 top-2 rounded-full bg-slate-900/5 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-900/10 dark:bg-white/10 dark:text-white/70 dark:ring-white/10">
         {usingGlb ? "真实模型 (GLB)" : "参数化模型"}
+        {geometryReady
+          ? " · 真实打印件"
+          : geometryPending
+            ? " · 打印件几何加载中"
+            : " · 打印件示意"}
         {layerIndex ? " · 层索引驱动" : ""}
       </div>
     </div>

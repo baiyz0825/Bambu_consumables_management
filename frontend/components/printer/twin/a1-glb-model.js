@@ -30,7 +30,7 @@ import { useTwinState } from "./use-twin-state";
 
 const TARGET_HEIGHT_MM = A1_GEOMETRY.printerHeightMM;
 
-export function A1GlbModel({ state, layerIndex = null }) {
+export function A1GlbModel({ state, layerIndex = null, hidePart = false }) {
   const { scene } = useGLTF("/models/a1.glb");
   const tw = useTwinState(state);
 
@@ -200,10 +200,13 @@ export function A1GlbModel({ state, layerIndex = null }) {
   return (
     <group>
       <primitive object={root} />
-      <mesh ref={partRef} position={[bedInfo.x, bedInfo.y, bedInfo.z]} scale={[1, 0.001, 1]} castShadow>
-        <boxGeometry args={[bedInfo.w, A1_GEOMETRY.partBlockHeight, bedInfo.d]} />
-        <meshStandardMaterial color={tw.partColor} roughness={0.72} metalness={0.05} />
-      </mesh>
+      {/* 打印件：随层生长（有真实几何时由 PrintedObject 接管，此处隐藏） */}
+      {hidePart ? null : (
+        <mesh ref={partRef} position={[bedInfo.x, bedInfo.y, bedInfo.z]} scale={[1, 0.001, 1]} castShadow>
+          <boxGeometry args={[bedInfo.w, A1_GEOMETRY.partBlockHeight, bedInfo.d]} />
+          <meshStandardMaterial color={tw.partColor} roughness={0.72} metalness={0.05} />
+        </mesh>
+      )}
     </group>
   );
 }

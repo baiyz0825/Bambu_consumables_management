@@ -49,6 +49,8 @@ class JobConsumptionOut(APIModel):
     grams: int
     source: str
     confidence: str
+    # T2-3 统一来源标记：exact（打印机上报 / 手动录入）/ estimated（估算兜底）
+    source_kind: str | None = None
     created_at: datetime
     voided_at: datetime | None = None
     void_reason: str | None = None

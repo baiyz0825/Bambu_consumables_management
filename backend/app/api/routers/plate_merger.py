@@ -60,6 +60,13 @@ from app.plate_merger.layers import LayerIndex, compute_layer_times, plate_start
 from app.plate_merger.models import PlateInfo
 from app.plate_merger.planner import PlateJob
 from app.plate_merger.presets import EDITABLE_FIELDS, resolve_preset
+from app.services.usage_service import (
+    SOURCE_EXACT,
+    SOURCE_ESTIMATED,
+    estimated_usage_fallback,
+    exact_plate_usage,
+    usage_source_for_filaments,
+)
 from app.threemf import parse_gcode_header
 
 router = APIRouter(prefix="/plate-merger", tags=["plate-merger"])
@@ -217,6 +224,20 @@ def _load_plate_infos(items: list[ItemIn]) -> list[PlateInfo]:
     return infos
 
 
+def _extract_exact_usages(items: list[ItemIn]) -> dict[int, dict]:
+    """逐盘提取源 3MF 的精确切片用量（阻塞，调用方放线程池）。
+
+    :returns: 全局盘序（1-based）→ :func:`exact_plate_usage` 结果；
+        取不到精确数据的盘不出现在字典中（调用方回退 estimated）。
+    """
+    usage: dict[int, dict] = {}
+    for position, item in enumerate(items, start=1):
+        snapshot = exact_plate_usage(item.path, item.plate)
+        if snapshot is not None:
+            usage[position] = snapshot
+    return usage
+
+
 @router.post("/upload")
 async def upload(file: UploadFile = File(...)) -> dict:
     """上传 3MF 到服务端，返回后续接口（analyze / merge / probe）可用的 path。"""
@@ -259,6 +280,8 @@ def _artifact_to_dict(artifact: MergedArtifact) -> dict:
         "filaments": artifact.filaments_json,
         "sources": artifact.sources_json,
         "options": artifact.options_json,
+        # T2-3：用量来源（exact=切片元数据 / estimated=文件名估算兜底）
+        "usage_source": usage_source_for_filaments(artifact.filaments_json),
         "status": artifact.status,
         "printer_id": str(artifact.printer_id) if artifact.printer_id else None,
         "job_id": str(artifact.job_id) if artifact.job_id else None,
@@ -610,13 +633,17 @@ def analyze(payload: AnalyzeIn) -> dict:
                 "prediction_s": info.prediction_s,
                 "weight_g": info.weight_g,
                 "client_version": info.client_version,
+                # T2-3：analyze 的盘信息一律来自源 3MF 的 slice_info（精确口径）
+                "usage_source": SOURCE_EXACT,
                 "filaments": [
                     {
                         "slot": ref.slot,
                         "type": ref.type,
                         "color": ref.color,
                         "used_g": ref.used_g,
+                        "used_m": ref.used_m,
                         "tray_info_idx": ref.tray_info_idx,
+                        "usage_source": SOURCE_EXACT,
                     }
                     for ref in info.filaments
                 ],
@@ -634,7 +661,9 @@ def analyze(payload: AnalyzeIn) -> dict:
                 "type": item.type,
                 "color": item.color,
                 "total_used_g": item.total_used_g,
+                "total_used_m": item.total_used_m,
                 "plates": list(item.plate_indexes),
+                "usage_source": SOURCE_EXACT,
             }
             for item in plan.filaments
         ],
@@ -683,6 +712,7 @@ async def merge_endpoint(payload: MergeIn, db: AsyncSession = Depends(get_db)) -
             "type": item.type,
             "color": item.color,
             "total_used_g": item.total_used_g,
+            "total_used_m": item.total_used_m,
             "plates": list(item.plate_indexes),
         }
         for item in plan.filaments
@@ -696,6 +726,47 @@ async def merge_endpoint(payload: MergeIn, db: AsyncSession = Depends(get_db)) -
         }
         for item, info in zip(payload.items, infos)
     ]
+
+    # T2-3：用 T2-1 解析器提取各源盘的精确切片用量（per-filament used_g/used_m、
+    # weight、prediction、pause_count、G-code 头部总量），持久化到产物记录；
+    # 无 slice_info / 解析失败时如实标记 estimated（数字不在合盘侧臆造）。
+    usage_by_position = await asyncio.to_thread(
+        _extract_exact_usages, payload.items
+    )
+    exact_positions: set[int] = set()
+    for position, entry in enumerate(sources, start=1):
+        usage = usage_by_position.get(position)
+        if usage is None:
+            fallback = estimated_usage_fallback(
+                name=entry["name"], plate_index=entry["plate"]
+            )
+            entry.update(
+                {
+                    "usage_source": SOURCE_ESTIMATED,
+                    "pause_count": None,
+                    "filaments": fallback["filaments"],
+                    "gcode_totals": None,
+                }
+            )
+            continue
+        exact_positions.add(position)
+        entry.update(
+            {
+                "usage_source": SOURCE_EXACT,
+                "pause_count": usage["pause_count"],
+                "filaments": usage["filaments"],
+                "gcode_totals": usage["gcode_totals"],
+            }
+        )
+
+    # 全局槽位的来源：其引用的所有盘都有精确数据才算 exact
+    for entry in filaments:
+        plates = entry.get("plates") or []
+        entry["usage_source"] = (
+            SOURCE_EXACT
+            if plates and all(int(p) in exact_positions for p in plates)
+            else SOURCE_ESTIMATED
+        )
 
     file_name = result.output_path.name
     now = datetime.now(timezone.utc)
@@ -740,6 +811,10 @@ async def merge_endpoint(payload: MergeIn, db: AsyncSession = Depends(get_db)) -
         "gcode_bytes": result.gcode_bytes,
         "total_time_s": result.total_time_s,
         "total_weight_g": result.total_weight_g,
+        # T2-3：全部源盘都有精确切片数据 → exact，否则 estimated
+        "usage_source": (
+            SOURCE_EXACT if payload.items and len(exact_positions) == len(payload.items) else SOURCE_ESTIMATED
+        ),
         "md5": result.md5,
         "warnings": [{"code": w.code, "message": w.message} for w in result.warnings],
     }

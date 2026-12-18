@@ -19,7 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { DetailControlPanel } from "../../../components/printer/detail-control-panel";
 import { DetailHmsAlert } from "../../../components/printer/detail-hms-alert";
 import { DetailRealtimePanel } from "../../../components/printer/detail-realtime-panel";
-import { getArtifactLayers, listArtifacts } from "../../../lib/plate-merger-api";
+import { getArtifactGeometry, getArtifactLayers, listArtifacts } from "../../../lib/plate-merger-api";
 
 /**
  * 打印机设备详情页。
@@ -104,6 +104,10 @@ export default function Page() {
   const [layerIndex, setLayerIndex] = useState(null);
   const [layerSource, setLayerSource] = useState(null);
 
+  // 真实打印件几何（T3-2）：来自同一份产物 3MF，失败时孪生体回退示意方块
+  const [geometry, setGeometry] = useState(null);
+  const [geometryArtifactId, setGeometryArtifactId] = useState(null);
+
   useEffect(() => {
     if (!printerId) return undefined;
     let cancelled = false;
@@ -120,12 +124,33 @@ export default function Page() {
           ) || artifacts.find((item) => item.exists);
         if (!candidate) return;
 
-        const payload = await getArtifactLayers(candidate.id);
-        if (cancelled || !payload) return;
-        setLayerIndex(payload);
-        setLayerSource(candidate.file_name);
+        // 先登记产物 id：TwinView 在几何加载期间显示「几何加载中」角标
+        if (!cancelled) setGeometryArtifactId(candidate.id);
+
+        // 层索引与真实几何是两个独立增强项：任一失败都不影响另一个
+        const [layersResult, geometryResult] = await Promise.allSettled([
+          getArtifactLayers(candidate.id),
+          getArtifactGeometry(candidate.id)
+        ]);
+        if (cancelled) return;
+
+        if (layersResult.status === "fulfilled" && layersResult.value) {
+          setLayerIndex(layersResult.value);
+          setLayerSource(candidate.file_name);
+        }
+        if (
+          geometryResult.status === "fulfilled" &&
+          geometryResult.value &&
+          Array.isArray(geometryResult.value.objects) &&
+          geometryResult.value.objects.length > 0
+        ) {
+          setGeometry(geometryResult.value);
+        } else {
+          // 几何拿不到（无产物 / 解析失败）：回退示意方块，角标不再停留在「加载中」
+          setGeometryArtifactId(null);
+        }
       } catch {
-        // 层索引是增强项：拿不到就回退到摆动近似，不打扰用户
+        // 层索引 / 几何是增强项：拿不到就回退到摆动近似 + 示意方块，不打扰用户
       }
     })();
 
@@ -458,6 +483,8 @@ export default function Page() {
               layerIndex={layerIndex}
               layerSource={layerSource}
               printerModel={printer?.model ?? null}
+              geometry={geometry}
+              geometryArtifactId={geometryArtifactId}
             />
           </div>
         ) : (

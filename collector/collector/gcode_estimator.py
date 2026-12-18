@@ -1,3 +1,27 @@
+"""G-code 耗材估算（T2-3：文件名匹配估算，只作兜底）。
+
+优先级说明
+----------
+用量数据优先取**精确来源**（``source: exact``）：
+
+- MQTT 上报的 ``filament`` 数组（打印机固件计算的用量）；
+- 3MF 切片元数据 ``slice_info.config``（backend 侧 T2-1/T2-3 提取，
+  见 ``backend/app/services/usage_service.py``）。
+
+本模块是**兜底估算路径**（``source_kind: estimated``）：当上述精确来源
+缺失时，按 ``subtask_name`` 对打印机 FTPS 上的 ``.gcode.3mf`` 做
+**文件名匹配**（``_best_match_gcode3mf``），下载后解析 G-code 头部注释
+（``; total filament weight [g]`` 等）得到 best-effort 用量。
+
+风险提示（为什么只配"兜底"）：
+
+- 文件名匹配有歧义风险（``ambiguous_match`` / ``no_match``）；
+- 注释字段因切片器版本而异，per-filament 只有 total_g、无 used_g；
+- 结果经 collector ``main.py::_maybe_inject_cached_gcode_estimate``
+  注入 normalized 事件时，仅在 MQTT 未提供 ``filament`` 时覆盖，
+  且带 ``filament_strict_no_fallback`` 标记防止误归因到 tray_now。
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +48,8 @@ class GcodeEstimate:
     def as_json(self) -> dict[str, Any]:
         return {
             "source": self.source,
+            # T2-3 统一来源标记：本估算器属于兜底估算路径
+            "source_kind": "estimated",
             "confidence": self.confidence,
             "gcode_3mf_name": self.gcode_3mf_name,
             "member_gcode_path": self.member_gcode_path,

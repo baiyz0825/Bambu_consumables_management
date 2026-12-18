@@ -780,7 +780,11 @@ export default function Page() {
                             </td>
                             <td className="py-2 pr-2 text-foreground">{f.type || "-"}</td>
                             <td className="py-2 pr-2 text-right text-foreground">{fmtGrams(f.total_used_g)} g</td>
-                            <td className="py-2 text-xs text-muted-foreground">{fmtPlateList(f.plates)}</td>
+                            <td className="py-2 text-xs text-muted-foreground">
+                              {fmtPlateList(f.plates)}
+                              {/* T2-3：用量来源（exact=切片元数据 / estimated=文件名估算） */}
+                              {f.usage_source === "exact" ? " · 精确" : " · 估算"}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -808,6 +812,7 @@ export default function Page() {
                           预估 {p.prediction_s == null ? "-" : formatDuration(p.prediction_s)} · 耗材{" "}
                           {fmtGrams(p.weight_g)} g ·{" "}
                           {Array.isArray(p.filaments) ? p.filaments.length : 0} 个槽位
+                          {p.usage_source === "exact" ? " · 用量精确" : p.usage_source === "estimated" ? " · 用量估算" : ""}
                         </div>
                       </li>
                     ))}

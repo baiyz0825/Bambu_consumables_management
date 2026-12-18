@@ -130,6 +130,20 @@ export function getArtifactLayers(artifactId) {
   });
 }
 
+/**
+ * 产物的真实打印件几何（数字孪生 T3-2）。
+ * 返回 `{ artifact_id, schema_version, bounds, truncated, filaments: [{slot, color}],
+ * objects: [{object_id, name, filament_index, transform, vertices, triangles}] }`。
+ * maxTriangles 默认与后端一致（200000）；超大 mesh 超限时后端截断并置 truncated。
+ */
+export function getArtifactGeometry(artifactId, { maxTriangles = 200000 } = {}) {
+  const query = new URLSearchParams({ max_triangles: String(maxTriangles) });
+  return fetchJson(
+    `${PM}/artifacts/${encodeURIComponent(artifactId)}/geometry?${query.toString()}`,
+    { timeoutMs: 60000 }
+  );
+}
+
 /** 版本指纹探测 */
 export function probe(path) {
   return fetchJson(`${PM}/probe`, {

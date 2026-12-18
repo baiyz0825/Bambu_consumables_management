@@ -681,7 +681,18 @@ def _extract_filament_grams_by_tray(
 
     has_explicit = any(isinstance(it, dict) and it.get("tray_id") is not None for it in items)
     confidence = "high" if has_explicit else ("medium" if fallback_tray_now is not None else "low")
-    source = "mqtt_filament_total_g" if prefer == "total" else "mqtt_filament_used_g"
+
+    # T2-3：区分「打印机上报的用量」（exact）与「文件名匹配估算的用量」
+    # （collector gcode_estimator 兜底路径注入的条目带 raw.from=gcode_comment*）。
+    # 只影响 source 标签与审计，不改变扣减数值。
+    raw_froms = [
+        ((it.get("raw") or {}).get("from") if isinstance(it, dict) else None) for it in items
+    ]
+    raw_froms = [f for f in raw_froms if isinstance(f, str)]
+    if raw_froms and all(f.startswith("gcode_comment") for f in raw_froms):
+        source = "gcode_3mf_estimate_filename"
+    else:
+        source = "mqtt_filament_total_g" if prefer == "total" else "mqtt_filament_used_g"
     return (grams_by_tray, source, confidence)
 
 

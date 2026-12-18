@@ -66,7 +66,7 @@ const COLORS = {
   metal: "#9aa1aa"
 };
 
-export function A1Model({ state, layerIndex = null }) {
+export function A1Model({ state, layerIndex = null, hidePart = false }) {
   const gantryRef = useRef(null);
   const toolRef = useRef(null);
   const bedRef = useRef(null);
@@ -296,17 +296,19 @@ export function A1Model({ state, layerIndex = null }) {
           <meshStandardMaterial ref={bedMatRef} color={COLORS.bedPlate} metalness={0.25} roughness={0.85} />
         </mesh>
 
-        {/* 打印件：高度随层数生长 */}
-        <mesh ref={partRef} position={[0, 0, 0]} scale={[1, 0.001, 1]} castShadow>
-          <boxGeometry args={[partW, G.partBlockHeight, partD]} />
-          <meshStandardMaterial
-            color={tw.trayColors[tw.activeTray] ?? tw.trayColors[0]}
-            roughness={0.72}
-            metalness={0.05}
-            transparent
-            opacity={0.94}
-          />
-        </mesh>
+        {/* 打印件：高度随层数生长（有真实几何时由 PrintedObject 接管，此处隐藏） */}
+        {hidePart ? null : (
+          <mesh ref={partRef} position={[0, 0, 0]} scale={[1, 0.001, 1]} castShadow>
+            <boxGeometry args={[partW, G.partBlockHeight, partD]} />
+            <meshStandardMaterial
+              color={tw.trayColors[tw.activeTray] ?? tw.trayColors[0]}
+              roughness={0.72}
+              metalness={0.05}
+              transparent
+              opacity={0.94}
+            />
+          </mesh>
+        )}
       </group>
 
       {/* ============ 腔灯 ============ */}

@@ -16,6 +16,7 @@ from app.db.models.spool import Spool
 from app.schemas.job import JobConsumptionOut, JobMaterialResolve, JobOut, ManualConsumptionCreate, ManualConsumptionVoid
 from app.services.stock_service import apply_stock_delta
 from app.services.tray_service import bind_tray_to_stock
+from app.services.usage_service import usage_source_kind
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,7 @@ async def list_job_consumptions(job_id: UUID, db: AsyncSession = Depends(get_db)
                 grams=int(c.grams),
                 source=c.source,
                 confidence=c.confidence,
+                source_kind=usage_source_kind(c.source),
                 created_at=c.created_at,
                 voided_at=getattr(c, "voided_at", None),
                 void_reason=getattr(c, "void_reason", None),
