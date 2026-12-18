@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from app.core.file_lock import CrossProcessLock
 from app.services import studio_sync
 from app.services.studio_sync import StudioSyncError
 
@@ -110,20 +111,20 @@ MAX_NOTE_LENGTH = 500
 MTIME_TOLERANCE_S = 1e-3
 
 # ---------------------------------------------------------------------------
-# 并发锁（进程内；T7-5 再迁到跨进程文件锁）
+# 并发锁（进程内线程锁 + 跨进程 flock，T7-5）
 # ---------------------------------------------------------------------------
 
 _locks_guard = threading.Lock()
-_preset_locks: dict[str, threading.Lock] = {}
+_preset_locks: dict[str, CrossProcessLock] = {}
 
 
-def _write_lock_for(path: Path) -> threading.Lock:
-    """按预设绝对路径取（必要时创建）进程内写锁。"""
+def _write_lock_for(path: Path) -> CrossProcessLock:
+    """按预设绝对路径取（必要时创建）跨进程写锁。"""
     key = str(path.resolve())
     with _locks_guard:
         lock = _preset_locks.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = CrossProcessLock(f"studio_preset_write:{key}")
             _preset_locks[key] = lock
         return lock
 
@@ -134,8 +135,8 @@ def preset_write_lock(
 ) -> Iterator[Path]:
     """非阻塞获取某预设的写锁；已被占用时抛 ``write_locked``（API 409）。
 
-    锁覆盖「读当前 JSON → 备份 → 原子写 → 登记基线」整段流程，避免同一
-    进程内两个请求互相覆盖；跨进程场景由 T7-5 升级为文件锁。
+    锁覆盖「读当前 JSON → 备份 → 原子写 → 登记基线」整段流程，跨进程
+    共享同一锁文件（``APP_LOCK_DIR``）。
     """
     path = studio_sync.preset_target_path(category, name, config_dir=config_dir)
     lock = _write_lock_for(path)

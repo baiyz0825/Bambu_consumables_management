@@ -24,11 +24,12 @@
    ``process``，对用户暴露统一叫「print」）。
 3. **路径安全**：预设名 / 备份名一律禁止 ``/`` ``\\`` ``..`` 与空串，
    杜绝穿越出配置目录 / 备份目录；返回的 ``file`` 字段只是文件名。
-4. **外部改动检测**（T4-6b，纯轮询）：``check_preset_changed`` 对比
-   ``since_mtime`` 返回 ``changed``；应用侧每次 backup / restore 记录
-   「应用侧已知时间点」（内存 dict，进程内），此后同一文件 mtime 再变大
-   即 ``externally_modified=true``（Studio 手动保存过）——不引入后台
-   线程 / 文件监听库，前端定时调 ``GET /studio/presets/changed`` 即可。
+4. **外部改动检测**（T4-6b / T7-5，纯轮询）：``check_preset_changed`` 对比
+   ``since_mtime`` 返回 ``changed``；应用侧每次 backup / restore / 校准写回
+   记录「应用侧已知时间点」到共享 JSON（``STUDIO_APP_WRITE_STATE``，默认
+   ``./data/studio_app_writes.json``，跨进程文件锁保护写入），此后同一文件
+   mtime 再变大即 ``externally_modified=true``（Studio 手动保存过）——不引入
+   后台线程 / 文件监听库，前端定时调 ``GET /studio/presets/changed`` 即可。
 5. **备份 / 恢复**（T4-6c）：备份复制到应用数据目录
    ``data/studio_backups/``（``STUDIO_BACKUP_DIR`` 可覆盖），**不污染
    Studio 目录**；保留最近 ``STUDIO_BACKUP_KEEP``（默认 5）份，超出删最旧；
@@ -48,9 +49,12 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+from app.core.file_lock import CrossProcessLock
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +64,10 @@ CONFIG_DIR_ENV = "BAMBU_STUDIO_CONFIG_DIR"
 BACKUP_DIR_ENV = "STUDIO_BACKUP_DIR"
 #: 每个预设保留的备份份数环境变量
 BACKUP_KEEP_ENV = "STUDIO_BACKUP_KEEP"
+#: 应用侧 mtime 基线持久化文件路径环境变量（T7-5）
+APP_WRITE_STATE_ENV = "STUDIO_APP_WRITE_STATE"
+#: 默认应用侧 mtime 基线文件
+DEFAULT_APP_WRITE_STATE = Path("./data/studio_app_writes.json")
 #: 默认保留份数
 DEFAULT_BACKUP_KEEP = 5
 
@@ -337,33 +345,107 @@ def read_preset(
 # ---------------------------------------------------------------------------
 
 _write_lock = threading.Lock()
-#: 绝对路径 → 应用侧最近一次 backup / restore 时刻对应的文件 mtime
+#: 绝对路径 → 应用侧最近一次 backup / restore / 校准写回时刻对应的文件 mtime
+#: （进程内缓存；持久层是同目录下的 JSON 文件，跨进程可见）
 _app_known_mtime: dict[str, float] = {}
+#: 跨进程保护「读 JSON → 改 → 原子写」的锁
+_state_file_lock = CrossProcessLock("studio_app_write_state")
+
+
+def app_write_state_path() -> Path:
+    """应用侧 mtime 基线文件：``STUDIO_APP_WRITE_STATE`` → 默认 ``./data/studio_app_writes.json``。"""
+    explicit = os.environ.get(APP_WRITE_STATE_ENV, "").strip()
+    return Path(explicit).expanduser() if explicit else DEFAULT_APP_WRITE_STATE
+
+
+def _load_app_write_state() -> dict[str, float]:
+    """读取持久化基线；文件缺失 / 损坏 / 结构异常时返回空字典（不拖垮预设操作）。"""
+    path = app_write_state_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("Studio 应用侧时间点文件不可读（忽略）：%s（%s）", path.name, exc)
+        return {}
+    if not isinstance(data, dict):
+        logger.warning("Studio 应用侧时间点文件结构异常（忽略）：%s", path.name)
+        return {}
+    result: dict[str, float] = {}
+    for key, value in data.items():
+        if (
+            isinstance(key, str)
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        ):
+            result[key] = float(value)
+    return result
+
+
+def _save_app_write_state(state: dict[str, float]) -> None:
+    """原子写持久化基线（临时文件 + fsync + os.replace）。"""
+    path = app_write_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(state, ensure_ascii=False, sort_keys=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def record_app_write(path: Path) -> float:
-    """登记「应用侧已知时间点」（backup / restore / 未来 T5-3 写入后调用）。
+    """登记「应用侧已知时间点」（backup / restore / 校准写回后调用）。
 
     记录的是**文件当前 mtime**（应用侧操作后的基线），之后该文件 mtime 再
-    变大即视为 Studio 外部改动。返回记录的 mtime，便于调用方复用。
+    变大即视为 Studio 外部改动。同步写共享 JSON 文件（跨进程），并更新
+    进程内缓存；持久化失败时降级为进程内基线并记录 warning。返回记录的
+    mtime，便于调用方复用。
     """
     try:
         mtime = path.stat().st_mtime
     except OSError:
         mtime = 0.0
+    key = str(path.resolve())
     with _write_lock:
-        _app_known_mtime[str(path.resolve())] = mtime
+        _app_known_mtime[key] = mtime
+        try:
+            with _state_file_lock:
+                state = _load_app_write_state()
+                state[key] = mtime
+                _save_app_write_state(state)
+        except OSError as exc:
+            logger.warning(
+                "Studio 应用侧时间点持久化失败（仅保留进程内基线）：%s", exc
+            )
     return mtime
 
 
 def external_change_status(path: Path) -> dict:
-    """计算单个文件的外部改动状态（纯查询，供 ``check_preset_changed``）。"""
+    """计算单个文件的外部改动状态（合并共享 JSON 与进程内基线）。"""
     try:
         current = path.stat().st_mtime
     except OSError:
         current = None
+    key = str(path.resolve())
     with _write_lock:
-        known = _app_known_mtime.get(str(path.resolve()))
+        known = _app_known_mtime.get(key)
+    persisted = _load_app_write_state().get(key)
+    if persisted is not None:
+        known = persisted
+        with _write_lock:
+            _app_known_mtime[key] = persisted
     externally_modified = bool(
         current is not None and known is not None and current > known + 1e-6
     )
@@ -375,9 +457,16 @@ def external_change_status(path: Path) -> dict:
 
 
 def reset_app_writes() -> None:
-    """清空应用侧时间点登记（仅测试用）。"""
+    """清空应用侧时间点登记与持久化文件（仅测试用）。"""
     with _write_lock:
         _app_known_mtime.clear()
+    try:
+        with _state_file_lock:
+            state_path = app_write_state_path()
+            if state_path.exists():
+                state_path.unlink()
+    except OSError as exc:
+        logger.debug("清理 Studio 应用侧时间点文件失败：%s", exc)
 
 
 def check_preset_changed(

@@ -18,6 +18,7 @@ pytest-asyncio）；DB 用内存 SQLite（StaticPool），3MF 用 zipfile 程序
 from __future__ import annotations
 
 import asyncio
+import os
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -299,7 +300,6 @@ class TestLayerCache:
         assert "解析 G-code 失败" in _run(scenario())
         # 失败路径尝试过解析（计数 1），但不写缓存
         assert len(cache) == 0
-
         _write_gcode_3mf(output_dir / "bad.3mf", _layer_gcode(2))
         _layers_scenario("bad.3mf")
         assert calls["count"] == 2
@@ -307,6 +307,46 @@ class TestLayerCache:
         # 修复后的第二次请求命中缓存
         _layers_scenario("bad.3mf")
         assert calls["count"] == 2
+
+    def test_same_name_overwrite_with_new_mtime_invalidates_cache(self, layers_env) -> None:
+        """同名产物覆盖（大小相同、mtime_ns 变化）必须重新解析层索引。"""
+        output_dir, _cache, calls = layers_env
+        path = output_dir / "a.3mf"
+        old_gcode = _layer_gcode(3)
+        new_gcode = _layer_gcode(5)
+        if len(old_gcode) < len(new_gcode):
+            pad = len(new_gcode) - len(old_gcode) - 2
+            old_gcode += ";" + " " * pad + "\n"
+        assert len(old_gcode) == len(new_gcode)
+        _write_gcode_3mf(path, old_gcode)
+
+        first = _layers_scenario("a.3mf")
+        old_stat = path.stat()
+        _write_gcode_3mf(path, new_gcode)
+        assert path.stat().st_size == old_stat.st_size
+        os.utime(path, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns + 1_000_000_000))
+
+        second = _layers_scenario("a.3mf")
+        assert calls["count"] == 2
+        assert first["count"] == 3
+        assert second["count"] == 5
+
+    def test_same_name_overwrite_with_new_size_invalidates_cache(self, layers_env) -> None:
+        """mtime 被还原但文件大小变化时，也必须按 size 失效缓存。"""
+        output_dir, _cache, calls = layers_env
+        path = output_dir / "b.3mf"
+        _write_gcode_3mf(path, _layer_gcode(3))
+        first = _layers_scenario("b.3mf")
+        old_stat = path.stat()
+
+        _write_gcode_3mf(path, _layer_gcode(4))
+        os.utime(path, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+        assert path.stat().st_size != old_stat.st_size
+
+        second = _layers_scenario("b.3mf")
+        assert calls["count"] == 2
+        assert first["count"] == 3
+        assert second["count"] == 4
 
 
 class TestLayerSlicing:

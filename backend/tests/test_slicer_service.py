@@ -325,12 +325,14 @@ def out_dir(tmp_path: Path) -> Path:
     return path
 
 
-def test_lock_is_reentrant_guard() -> None:
-    """全局切片锁存在且是 threading.Lock（API 层 non-blocking 使用）。"""
-    assert isinstance(slicer.SLICER_LOCK, type(os_lock()))
+def test_lock_is_cross_process_guard() -> None:
+    """全局切片锁是跨进程锁，且支持 API 层 non-blocking 获取 / 释放。"""
+    from app.core.file_lock import CrossProcessLock
 
-
-def os_lock():
-    import threading
-
-    return threading.Lock()
+    assert isinstance(slicer.SLICER_LOCK, CrossProcessLock)
+    assert slicer.SLICER_LOCK.acquire(blocking=False) is True
+    try:
+        assert slicer.SLICER_LOCK.acquire(blocking=False) is False
+    finally:
+        slicer.SLICER_LOCK.release()
+    assert slicer.SLICER_LOCK.held is False

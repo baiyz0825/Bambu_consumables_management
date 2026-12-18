@@ -375,7 +375,8 @@ async def list_artifacts(
     return [_artifact_to_dict(item) for item in rows]
 
 
-#: 层索引缓存（T3-7a）：合盘产物不可变，按文件名缓存（单份约 0.5MB）。
+#: 层索引缓存（T3-7a / T7-5）：按文件名 + mtime_ns + size 缓存（单份约 0.5MB），
+#: 同名产物被覆盖重算后自然失效，避免返回上一次解析的陈旧层索引。
 # 有界 LRU（T2-2 是裸 dict 定容 3，这里统一为可配容量、真 LRU——被多台
 # 打印机轮询时旧的「先进先出」会把热条目挤掉）；``LAYER_CACHE_SIZE``
 # 可覆盖容量，设为 0 完全禁用缓存（每次请求都重新解析 3MF）。
@@ -632,15 +633,23 @@ async def get_artifact_layers(
     if artifact is None:
         raise HTTPException(status_code=404, detail="产物不存在")
 
-    # 缓存键带上结构版本：升级输出结构后旧缓存自然失效，不会新旧混存
-    cache_key = f"v{_LAYER_SCHEMA_VERSION}:{artifact.file_name}"
+    # T2-5：source_3mf 存上传目录、合盘产物存输出目录，经 _artifact_path 统一定位
+    path = _artifact_path(artifact)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="产物文件已不存在")
+    try:
+        file_stat = path.stat()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="产物文件已不存在") from exc
+
+    # 缓存键带上结构版本 + mtime_ns + size：结构升级或同名覆盖（重新合盘 /
+    # 重新登记）后自然失效，不会新旧混存
+    cache_key = (
+        f"v{_LAYER_SCHEMA_VERSION}:{artifact.file_name}:"
+        f"{file_stat.st_mtime_ns}:{file_stat.st_size}"
+    )
     cached = _LAYER_CACHE.get(cache_key)
     if cached is None:
-        # T2-5：source_3mf 存上传目录、合盘产物存输出目录，经 _artifact_path 统一定位
-        path = _artifact_path(artifact)
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail="产物文件已不存在")
-
         try:
             cached = await asyncio.to_thread(_build_layer_payload, path)
         except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出

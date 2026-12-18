@@ -27,6 +27,9 @@ services:
       ALLOW_INSECURE_MQTT_TLS: ${ALLOW_INSECURE_MQTT_TLS:-true}
       AGENT_DEBUG_LOG_PATH: /logs/debug.log
       PLATE_MERGER_DATA_DIR: /data/plate-merger
+      CONFIRM_TOKEN_DB: /data/plate-merger/state/confirm_tokens.db
+      STUDIO_APP_WRITE_STATE: /data/plate-merger/state/studio_app_writes.json
+      APP_LOCK_DIR: /data/plate-merger/state/locks
       MIGRATION_MAX_ATTEMPTS: ${MIGRATION_MAX_ATTEMPTS:-60}
       MIGRATION_RETRY_SLEEP_SEC: ${MIGRATION_RETRY_SLEEP_SEC:-1}
     depends_on:

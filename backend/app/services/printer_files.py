@@ -24,9 +24,8 @@ TLS 会话处理（实机结论固化）：
   ``login()`` 时使用，错误消息用固定中文文案；serial / IP 在日志里脱敏
   （沿用 ``collector/scripts/sample_mqtt.py`` 的 ``_mask_serial`` /
   ``_mask_ip``，这两个小函数直接复制进本模块）；
-- **并发保护**：同一打印机同时最多 1 个文件操作（进程内锁，见
-  :func:`printer_file_lock`）。局限：单进程内有效，多 worker 部署时需
-  换分布式锁（当前部署为单进程 uvicorn，暂不引入）。
+- **并发保护**：同一打印机同时最多 1 个文件操作（T7-5 起为跨进程
+  文件锁，见 :func:`printer_file_lock`），多 worker 共享同一锁目录。
 """
 
 from __future__ import annotations
@@ -44,6 +43,7 @@ from typing import Any, BinaryIO, Callable, Iterator
 
 from app.core.config import settings
 from app.core.crypto import decrypt_str
+from app.core.file_lock import CrossProcessLock
 from app.core.lru import env_float, env_int
 
 __all__ = [
@@ -184,21 +184,22 @@ def _mask_ip(ip: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 同一打印机的进程内互斥锁
+# 同一打印机的跨进程互斥锁
 # ---------------------------------------------------------------------------
 
 _locks_guard = threading.Lock()
-_printer_locks: dict[str, threading.Lock] = {}
+_printer_locks: dict[str, CrossProcessLock] = {}
 
 
 @contextmanager
 def printer_file_lock(printer_id: str) -> Iterator[None]:
-    """同一打印机同时最多 1 个文件操作（进程内锁）。
-
-    局限：只在单进程内有效；多 worker 部署需换分布式锁（当前为单进程部署）。
-    """
+    """同一打印机同时最多 1 个文件操作（跨进程排他锁，阻塞等待）。"""
+    key = str(printer_id)
     with _locks_guard:
-        lock = _printer_locks.setdefault(str(printer_id), threading.Lock())
+        lock = _printer_locks.get(key)
+        if lock is None:
+            lock = CrossProcessLock(f"printer_files:{key}")
+            _printer_locks[key] = lock
     with lock:
         yield
 

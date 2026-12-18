@@ -25,9 +25,10 @@
    成功判定 = 输出文件存在 **且** （无 result.json 或其 return_code==0）。
    超时（``SLICE_TIMEOUT_S``，默认 600s）由 ``subprocess.run(timeout=)``
    强杀进程，输出缺失同样按失败处理。
-4. **并发**：模块级 :data:`SLICER_LOCK`（进程内），同一时刻只允许
-   一个切片任务（切片是 CPU 密集 + 写临时目录，多任务只会互相拖慢）；
-   局限：多进程部署（uvicorn workers > 1）时不互斥，需要外部加锁。
+4. **并发**：模块级 :data:`SLICER_LOCK`（T7-5 起为 ``CrossProcessLock``，
+   进程内线程锁 + ``flock`` 跨进程锁），同一时刻只允许一个切片任务
+   （切片是 CPU 密集 + 写临时目录，多任务只会互相拖慢）；uvicorn 多
+   worker / 多实例共享 ``APP_LOCK_DIR`` 下的同一锁文件即可互斥。
 5. **零新依赖**：只用标准库 + T2-1 的 :mod:`app.threemf`；
    换料次数复用合盘侧 ``app.plate_merger.layers`` 的 G-code 事件扫描
    （``T<n>`` 换槽 + ``color_change`` 动作），扫描失败如实返回 ``None``。
@@ -44,10 +45,10 @@ import re
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 from pathlib import Path
 
+from app.core.file_lock import CrossProcessLock
 from app.threemf import ThreeMFParseError
 from app.threemf import parse as parse_3mf_project
 from app.threemf.models import ThreeMFProject
@@ -70,8 +71,8 @@ _DEFAULT_CLI_CANDIDATES = (
 #: CLI 找不到时的统一中文提示
 CLI_NOT_FOUND_MESSAGE = "未找到 Bambu Studio CLI，请安装或在 BAMBU_STUDIO_CLI 配置路径"
 
-#: 进程内全局切片锁：同一时刻只允许一个切片任务（多进程部署不互斥，见模块注释）
-SLICER_LOCK = threading.Lock()
+#: 跨进程全局切片锁：同一时刻只允许一个切片任务
+SLICER_LOCK = CrossProcessLock("slicer")
 
 #: ``--help`` 输出里的版本号（如 ``BambuStudio-02.08.02.61:``）
 _VERSION_RE = re.compile(r"(?:BambuStudio|bambu-studio)[-_]v?(\d+\.\d+\.\d+\.\d+)")

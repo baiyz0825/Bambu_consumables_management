@@ -11,8 +11,11 @@
   「确认的内容 = 执行的内容」；
 - **TTL**：确认码内嵌签发时间戳，超过 ``CONFIRM_TTL_S``（默认 120s）即失效，
   过期重新发起会拿到新码；
-- **单次使用**：进程内记录已消费确认码的哈希（``sha256(token)``，不落库、不存
-  原码），重放同一码直接拒绝；随过期时间滚动清理，内存占用有上界；
+- **单次使用**：已消费确认码只保存 ``sha256(token)`` 指纹（不存原码），落
+  SQLite 共享文件（``CONFIRM_TOKEN_DB``，默认 ``./data/confirm_tokens.db``），
+  多 worker / 多进程共享同一重放集，服务重启后仍保留；TTL 过期自动清理，
+  记录数有上界（``_MAX_USED_TOKENS``）；持久层不可用时 fail-closed（抛
+  :class:`ConfirmTokenStoreError`，不会静默放行重放）；
 - **密钥**：复用 ``settings.app_secret_key``（与 LAN Access Code 加密同一密钥源），
   不新增配置面；确认码对客户端是不透明短字符串，不回传任何明文参数。
 """
@@ -22,8 +25,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import threading
+import logging
+import os
+import sqlite3
 import time
+from pathlib import Path
 from typing import Any, Mapping
 
 from app.core.lru import env_float
@@ -31,20 +37,31 @@ from app.core.lru import env_float
 __all__ = [
     "DEFAULT_CONFIRM_TTL_S",
     "ConfirmTokenError",
+    "ConfirmTokenStoreError",
     "consume_token",
     "default_ttl_s",
     "issue_confirm_token",
     "params_digest",
     "reset_used_tokens",
+    "token_db_path",
     "token_is_used",
     "verify_confirm_token",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: 默认有效期（秒）：足够用户读完影响说明并点确认，又不给重放留窗口
 DEFAULT_CONFIRM_TTL_S: float = 120.0
 
 #: 已用码集合的容量上界（超过即强制清理过期项；正常流量远达不到）
 _MAX_USED_TOKENS: int = 10000
+
+#: 确认码重放集 SQLite 文件路径的环境变量
+CONFIRM_TOKEN_DB_ENV: str = "CONFIRM_TOKEN_DB"
+#: 默认重放集路径（相对工作目录，与 data/ 其它产物同级）
+DEFAULT_TOKEN_DB_PATH = Path("./data/confirm_tokens.db")
+#: SQLite 写锁等待上限（秒）
+SQLITE_BUSY_TIMEOUT_S: float = 5.0
 
 #: 版本前缀：将来换签名算法时便于整体失效旧码
 _TOKEN_PREFIX: str = "c1"
@@ -65,6 +82,10 @@ class ConfirmTokenError(Exception):
         self.reason = reason
         self.message = message
         super().__init__(message)
+
+
+class ConfirmTokenStoreError(RuntimeError):
+    """确认码持久层不可用（磁盘权限 / SQLite 错误）——fail-closed，不静默放行。"""
 
 
 def default_ttl_s() -> float:
@@ -165,12 +186,46 @@ def verify_confirm_token(
 
 
 # ---------------------------------------------------------------------------
-# 单次使用（进程内已用码集合 + 过期清理）
+# 单次使用（SQLite 共享持久层：跨进程 / 重启后可验证 + TTL 清理）
 # ---------------------------------------------------------------------------
 
-_used_lock = threading.Lock()
-#: sha256(token) → 过期时刻（time.time() 口径）
-_used_tokens: dict[str, float] = {}
+
+def token_db_path() -> Path:
+    """确认码重放集 SQLite 路径：``CONFIRM_TOKEN_DB`` → 默认 ``./data/confirm_tokens.db``。"""
+    explicit = os.environ.get(CONFIRM_TOKEN_DB_ENV, "").strip()
+    return Path(explicit).expanduser() if explicit else DEFAULT_TOKEN_DB_PATH
+
+
+def _connect() -> sqlite3.Connection:
+    """打开重放集连接并确保表 / 索引存在（每次调用解析 env，便于测试隔离）。"""
+    path = token_db_path()
+    conn: sqlite3.Connection | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), timeout=SQLITE_BUSY_TIMEOUT_S)
+        conn.execute(f"PRAGMA busy_timeout={int(SQLITE_BUSY_TIMEOUT_S * 1000)}")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS used_confirm_tokens (
+                fingerprint TEXT PRIMARY KEY,
+                expires_at REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_used_confirm_tokens_expires_at "
+            "ON used_confirm_tokens(expires_at)"
+        )
+        conn.commit()
+        return conn
+    except (OSError, sqlite3.Error) as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        logger.error("确认码持久层不可用：%s", exc)
+        raise ConfirmTokenStoreError("确认码持久层不可用，请检查数据目录权限") from exc
 
 
 def _token_fingerprint(token: str) -> str:
@@ -178,37 +233,78 @@ def _token_fingerprint(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
 
-def _purge_expired(now: float, *, force: bool = False) -> None:
-    """清理已过期/已退役的记录；容量超限时无条件清一次过期项。"""
-    if force or len(_used_tokens) >= _MAX_USED_TOKENS:
-        expired = [k for k, exp in _used_tokens.items() if exp <= now]
-        for k in expired:
-            _used_tokens.pop(k, None)
+def _purge_expired(conn: sqlite3.Connection, now: float) -> None:
+    """清理过期记录；容量超限时再删除最早过期的记录，保持有界。"""
+    conn.execute("DELETE FROM used_confirm_tokens WHERE expires_at <= ?", (now,))
+    row = conn.execute("SELECT COUNT(*) FROM used_confirm_tokens").fetchone()
+    count = int(row[0]) if row else 0
+    if count >= _MAX_USED_TOKENS:
+        overflow = count - _MAX_USED_TOKENS + 1
+        conn.execute(
+            "DELETE FROM used_confirm_tokens WHERE fingerprint IN ("
+            "SELECT fingerprint FROM used_confirm_tokens ORDER BY expires_at ASC LIMIT ?)",
+            (overflow,),
+        )
 
 
 def token_is_used(token: str, *, now: float | None = None) -> bool:
-    """该确认码是否已被成功消费过（重放检测）。"""
+    """该确认码是否已被成功消费过（跨进程重放检测 + 过期清理）。"""
     current = float(now if now is not None else time.time())
-    with _used_lock:
-        _purge_expired(current)
-        exp = _used_tokens.get(_token_fingerprint(token))
-        return exp is not None and exp > current
+    fingerprint = _token_fingerprint(token)
+    conn = _connect()
+    try:
+        with conn:
+            _purge_expired(conn, current)
+            row = conn.execute(
+                "SELECT expires_at FROM used_confirm_tokens WHERE fingerprint = ?",
+                (fingerprint,),
+            ).fetchone()
+            return row is not None and float(row[0]) > current
+    except sqlite3.Error as exc:
+        logger.error("确认码重放检测失败：%s", exc)
+        raise ConfirmTokenStoreError("确认码持久层读写失败") from exc
+    finally:
+        conn.close()
 
 
 def consume_token(token: str, *, ttl_s: float | None = None, now: float | None = None) -> None:
-    """标记确认码已消费（仅在**执行成功后**调用）。
+    """标记确认码已消费（仅在**执行成功后**调用，写共享 SQLite 重放集）。
 
     记录的退役时刻 = 当前时间 + TTL：之后即使原 TTL 窗口内重放也会命中
-    used 集合被拒绝；退役记录自身过期后被清理，内存不无限增长。
+    used 集合被拒绝（跨进程可见）；退役记录自身过期后被清理。
     """
     current = float(now if now is not None else time.time())
     ttl = float(ttl_s) if ttl_s is not None else default_ttl_s()
-    with _used_lock:
-        _purge_expired(current)
-        _used_tokens[_token_fingerprint(token)] = current + ttl
+    expires_at = current + ttl
+    fingerprint = _token_fingerprint(token)
+    conn = _connect()
+    try:
+        with conn:
+            _purge_expired(conn, current)
+            conn.execute(
+                "INSERT INTO used_confirm_tokens(fingerprint, expires_at) VALUES (?, ?) "
+                "ON CONFLICT(fingerprint) DO UPDATE SET "
+                "expires_at = MAX(expires_at, excluded.expires_at)",
+                (fingerprint, expires_at),
+            )
+    except sqlite3.Error as exc:
+        logger.error("确认码消费记录写入失败：%s", exc)
+        raise ConfirmTokenStoreError("确认码持久层读写失败") from exc
+    finally:
+        conn.close()
 
 
 def reset_used_tokens() -> None:
-    """清空已用码集合（仅测试用）。"""
-    with _used_lock:
-        _used_tokens.clear()
+    """清空已用码集合（仅测试 / 运维兜底用；删除共享 SQLite 中的全部记录）。"""
+    path = token_db_path()
+    if not path.exists():
+        return
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("DELETE FROM used_confirm_tokens")
+    except sqlite3.Error as exc:
+        logger.error("确认码重放集清空失败：%s", exc)
+        raise ConfirmTokenStoreError("确认码持久层读写失败") from exc
+    finally:
+        conn.close()

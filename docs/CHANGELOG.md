@@ -54,6 +54,15 @@
 - 设置页「Bambu Studio 预设」在耗材预设展开区提供校准表单（类型切换 / 当前值占位 / 逐字段校验 / 备注）、两阶段确认弹窗、历史记录与回滚；校准件页与 `parts-README.md` 更新为可写回 `filament_flow_ratio` 等真实字段
 - 单元测试：新增后端 46 例 + 前端 13 例，覆盖校验、形态兼容、损坏 JSON、备份失败、原子写失败、并发锁、mtime 冲突、外部改动检测、确认码过期/重放/不匹配与回滚；Studio 实机重载保留 🧪
 
+### 修复：跨进程状态持久化与缓存失效治理（T7-5）
+
+- 新增 `backend/app/core/file_lock.py` 的 `CrossProcessLock`（线程锁 + `fcntl.flock`），支持非阻塞、超时、幂等释放与锁名清洗；切片全局锁、FTPS 按打印机锁、Studio 预设写锁全部升级为跨进程互斥（`APP_LOCK_DIR`，默认 `./data/locks`）
+- 确认码已用集合从进程内 set 迁到共享 SQLite（`CONFIRM_TOKEN_DB`，默认 `./data/confirm_tokens.db`）：只存 `sha256` 指纹、保留 TTL 与容量清理，多 worker / 重启后仍能拦截重放；持久层异常 fail-closed
+- Studio 应用侧 mtime 基线从纯内存改为跨进程文件锁保护的原子 JSON（`STUDIO_APP_WRITE_STATE`，默认 `./data/studio_app_writes.json`），清空内存缓存或换进程后仍能识别 Studio 外部改动，持久化失败降级进程内基线
+- 层索引缓存键加入 `mtime_ns` + `size`，同名 3MF 被覆盖重算（即使大小相同或 mtime 被还原）都会重新解析，不再返回陈旧层索引
+- `docker-compose*.yml` 将确认码 DB、Studio 基线与锁目录默认指向 `plate_merger_data:/data/plate-merger/state/` 共享卷，`env.example` 补充多 worker / 多实例配置说明；新增 `backend/tests/conftest.py` 隔离测试持久状态
+- 单元测试：新增 `backend/tests/test_persistence_state.py` 16 例（真实子进程锁互斥、跨进程确认码重放、Studio 基线、损坏/降级路径）与缓存失效 2 例；backend 全量 **670 passed**
+
 ### 新增：HMS 故障诊断与采集字段扩充
 
 - collector 标准化字段 11 → 41（温度/层/风扇/灯/速度/故障/换料三要素）；`HmsError`/`HmsCleared` 事件优先于状态机
