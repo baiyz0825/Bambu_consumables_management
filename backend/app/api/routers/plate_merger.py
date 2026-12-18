@@ -64,6 +64,7 @@ from app.plate_merger.planner import PlateJob
 from app.plate_merger.presets import EDITABLE_FIELDS, resolve_preset
 from app.services.print_risk import RISK_SCHEMA_VERSION, build_risk_payload
 from app.services import printer_files as pf  # T4-2：从打印机 FTPS 拉取作业 3MF
+from app.services import slicer as slicer_service  # T4-5：Bambu Studio CLI 切片
 from app.services.usage_service import (
     SOURCE_EXACT,
     SOURCE_ESTIMATED,
@@ -105,9 +106,25 @@ def _artifact_path(artifact: MergedArtifact) -> Path:
     """产物文件实际位置：source_3mf 存上传目录，合盘产物存输出目录。
 
     layers / geometry 等读取端点都经此定位，kind 之间无额外分支。
+    兜底（T4-5b）：``file_path`` 指向的文件存在且不在 kind 约定目录时
+    直接用它 —— 切片产物登记为 source_3mf 但落在输出目录。
     """
     base = _UPLOAD_DIR if _artifact_kind(artifact) == KIND_SOURCE_3MF else _OUTPUT_DIR
-    return base / artifact.file_name
+    path = base / artifact.file_name
+    if not path.is_file() and artifact.file_path:
+        alt = Path(artifact.file_path)
+        if alt.is_file():
+            return alt
+    return path
+
+
+def _slicer_available() -> bool:
+    """Bambu Studio CLI 是否可用（T4-5c；只做路径定位，无副作用）。"""
+    try:
+        slicer_service.find_cli()
+    except slicer_service.SlicerError:
+        return False
+    return True
 
 
 def _require_3mf(path_str: str) -> Path:
@@ -322,6 +339,8 @@ def _artifact_to_dict(artifact: MergedArtifact) -> dict:
         "download_url": (
             f"/plate-merger/download/{artifact.file_name}" if kind == KIND_MERGED else None
         ),
+        # T4-5c：本机 Bambu Studio CLI 可用 → 前端「切片」按钮可用态
+        "sliceable": _slicer_available(),
     }
 
 
@@ -969,6 +988,103 @@ async def register_from_printer(
     return result
 
 
+# --------------------------------------------------------------- 切片集成（T4-5b）
+@router.get("/slicer/status")
+def get_slicer_status() -> dict:
+    """Bambu Studio CLI 可用性（T4-5b，无副作用）。
+
+    返回 ``{available, path, version, message}``；``available=false`` 时
+    ``message`` 为中文安装提示（``BAMBU_STUDIO_CLI`` / 常见安装路径 / PATH）。
+    版本探测失败不影响 ``available=true``（version 为 None）。
+    """
+    return slicer_service.slicer_status()
+
+
+@router.post("/artifacts/{artifact_id}/slice")
+async def slice_artifact(
+    artifact_id: UUID,
+    plate: int | None = Query(default=None, ge=1, description="盘号（1-based），缺省第 1 盘"),
+    register: bool = Query(default=False, description="切片成功后把输出 3MF 登记为新产物"),
+    timeout_s: int | None = Query(default=None, ge=1, le=3600, description="覆盖切片超时秒数"),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """对已登记产物用本机 Bambu Studio CLI 切指定盘（T4-5b）。
+
+    输出 ``.gcode.3mf`` 落在产物输出目录，用 T2-1 解析出切片摘要返回
+    （预计耗时 / 克重 / 层数 / 换料次数 / 耗材 / 警告）。长任务同步等待。
+
+    错误映射：CLI 未找到 → 503（中文安装提示）；切片失败 / 超时 → 502
+    （含 CLI stderr 摘要，截断）；已有切片任务进行中 → 409（进程内全局
+    锁，同一时刻只允许 1 个切片任务；多进程部署不互斥）。
+
+    ``register=true``：切片成功后把输出 3MF 也登记为新 artifact
+    （kind=source_3mf，复用 ``_persist_source_3mf``）；登记失败不影响
+    切片结果本身（``registered=false`` + 原因）。
+    """
+    artifact = await db.get(MergedArtifact, artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="产物不存在")
+    path = _artifact_path(artifact)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="产物文件已不存在")
+
+    plate_index = plate or 1
+    if not slicer_service.SLICER_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="已有切片任务进行中，请稍后再试")
+    try:
+        try:
+            result = await asyncio.to_thread(
+                slicer_service.slice_file,
+                path,
+                plate_index,
+                out_dir=_OUTPUT_DIR,
+                timeout_s=float(timeout_s) if timeout_s else None,
+            )
+        except slicer_service.SlicerError as exc:
+            # cli_not_found → 503；其余（failed / timeout / output_missing /
+            # parse_failed / input_missing）→ 502，detail 带 CLI stderr 摘要
+            status = 503 if exc.reason == "cli_not_found" else 502
+            raise HTTPException(status_code=status, detail=exc.message) from exc
+    finally:
+        slicer_service.SLICER_LOCK.release()
+
+    output = Path(result["output_path"])
+    response: dict = {
+        "artifact_id": str(artifact_id),
+        "file_name": artifact.file_name,
+        "kind": _artifact_kind(artifact),
+        "plate": result["plate_index"],
+        "elapsed_s": result["elapsed_s"],
+        "slicer_version": result["slicer_version"],
+        "output": output.name,
+        "output_size": output.stat().st_size,
+        "plate_summary": result["plate"],
+        "stdout": result["stdout"],
+        "stderr": result["stderr"],
+        "registered": False,
+    }
+
+    if register:
+        try:
+            payload_layers, meta = await asyncio.to_thread(_analyze_source_3mf, output)
+        except Exception as exc:  # noqa: BLE001 - 登记失败不回滚已成功的切片
+            response["registered"] = False
+            response["register_error"] = f"切片产物解析失败：{exc}"
+        else:
+            sliced = await _persist_source_3mf(
+                db, target=output, original=artifact.file_name, size=output.stat().st_size,
+                payload=payload_layers, meta=meta,
+            )
+            # 记录来源：这份 source_3mf 是对另一个产物的切片输出
+            sliced.options_json = {**sliced.options_json, "sliced_from": str(artifact_id)}
+            sliced.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+            response["registered"] = True
+            response["registered_artifact"] = _source_3mf_response(payload_layers, sliced)
+
+    return response
+
+
 @router.get("/outputs")
 async def list_outputs(db: AsyncSession = Depends(get_db)) -> list[dict]:
     """列出磁盘上的产物文件；有对应记录时附带 ``artifact`` 元数据。"""
@@ -1266,6 +1382,8 @@ async def merge_endpoint(payload: MergeIn, db: AsyncSession = Depends(get_db)) -
             SOURCE_EXACT if payload.items and len(exact_positions) == len(payload.items) else SOURCE_ESTIMATED
         ),
         "md5": result.md5,
+        # T4-5c：本机 CLI 可用 → 前端可对产物继续切片
+        "sliceable": _slicer_available(),
         "warnings": [{"code": w.code, "message": w.message} for w in result.warnings],
     }
 

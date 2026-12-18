@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app.api.routers import artifact_geometry, brand_prices, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printer_files, printers, realtime, reports, spools, stocks, trays
+from app.api.routers import artifact_geometry, brand_prices, camera, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printer_files, printers, realtime, reports, spools, stocks, trays
 from app.db.session import async_session_factory, init_db
 from app.schemas.common import Health
 from app.services.event_processor import EventProcessor
@@ -45,6 +45,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 app.include_router(printers.router)
 app.include_router(printer_files.router)
+app.include_router(camera.router)
 app.include_router(cloud.router)
 app.include_router(spools.router)
 app.include_router(stocks.router)

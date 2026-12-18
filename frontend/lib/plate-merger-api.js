@@ -221,6 +221,36 @@ export function getArtifactChecks(artifactId) {
   });
 }
 
+/**
+ * Bambu Studio CLI 切片可用性（数字孪生 T4-5b，无副作用）。
+ * 返回 `{ available, path, version, message }`；不可用时 message 为中文安装提示。
+ */
+export function getSlicerStatus() {
+  return fetchJson(`${PM}/slicer/status`, { timeoutMs: 30000 });
+}
+
+/**
+ * 对已登记产物用本机 Bambu Studio CLI 切指定盘（数字孪生 T4-5b，同步等待）。
+ * 返回 `{ artifact_id, plate, elapsed_s, slicer_version, output, output_size,
+ * plate_summary: {index, prediction_s, total_time_s, weight_g, layer_count,
+ * filament_changes, filaments: [...], warnings: [...]}, stdout, stderr,
+ * registered, registered_artifact? }`。
+ * CLI 未找到 → 503；切片失败/超时 → 502；已有切片任务进行中 → 409。
+ */
+export function sliceArtifact(artifactId, { plate = null, register = false, timeoutMs = 660000 } = {}) {
+  const query = new URLSearchParams();
+  if (plate) query.set("plate", String(plate));
+  if (register) query.set("register", "true");
+  const qs = query.toString();
+  return fetchJson(
+    `${PM}/artifacts/${encodeURIComponent(artifactId)}/slice${qs ? `?${qs}` : ""}`,
+    {
+      method: "POST",
+      timeoutMs
+    }
+  );
+}
+
 /** 版本指纹探测 */
 export function probe(path) {
   return fetchJson(`${PM}/probe`, {

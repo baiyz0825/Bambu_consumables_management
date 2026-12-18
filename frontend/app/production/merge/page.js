@@ -34,6 +34,7 @@ import { MergeAdvancedParams } from "../../../components/production/merge-advanc
 import { MergeSoundEditor } from "../../../components/production/merge-sound-editor";
 import SourceArtifactPanel from "../../../components/production/source-3mf-upload";
 import { ArtifactRiskPanel } from "../../../components/production/artifact-risk-card";
+import { SliceArtifactPanel } from "../../../components/production/slice-button";
 
 // 后端 MergeIn 的默认预设（预设接口异常时兜底，避免发出空串）
 const DEFAULT_PRESET = "builtin:a1-conservative";
@@ -1319,6 +1320,9 @@ export default function Page() {
 
       {/* T4-4：产物打印前风险检查（启发式提示，按产物展示风险摘要） */}
       <ArtifactRiskPanel />
+
+      {/* T4-5：产物切片（Bambu Studio CLI，产物行内切片按钮 + 摘要卡） */}
+      <SliceArtifactPanel />
 
       <Dialog
         open={Boolean(warningsDialog)}

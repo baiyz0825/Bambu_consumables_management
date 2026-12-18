@@ -16,6 +16,7 @@ import {
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
+import { CameraPanel } from "../../../components/printer/camera-panel";
 import { DetailControlPanel } from "../../../components/printer/detail-control-panel";
 import { DetailHmsAlert } from "../../../components/printer/detail-hms-alert";
 import { DetailRealtimePanel } from "../../../components/printer/detail-realtime-panel";
@@ -520,6 +521,10 @@ export default function Page() {
               printerId={printerId}
               onRefresh={refreshLatest}
             />
+            {/* T4-1c：摄像头卡放孪生下方（实时数据页签内，打印中与待机都显示） */}
+            <div className="mt-4">
+              <CameraPanel printerId={printerId} />
+            </div>
           </div>
         ) : (
           <div role="tabpanel" id="panel-control" aria-labelledby="tab-control">
