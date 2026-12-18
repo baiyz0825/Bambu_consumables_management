@@ -1,0 +1,13 @@
+# T5-3a: 温度塔（8 段，PETG/ABS/ASA 等宽温区用）—— sculta 参数化校准件。
+#
+# 结构同 temp-tower-5.pipe，共 8 段 12x12x10mm（总高 80mm），
+# 自下而上段号 0..7；建议 PETG/ABS：240/230/220/210/200...
+# 见 tools/sculta/parts-README.md 的温度对照表。
+#
+# 复现：cd tools/sculta && npm install && node build.mjs
+
+units("mm")
+
+def block(i) = box(12, 12, 10) | move(0, (i - 3.5) * 6, 10 * i + 5)
+
+temp_tower_8 = [block(i) for i in range(8)] | pivot("base")

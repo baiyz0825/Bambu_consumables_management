@@ -24,11 +24,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCULTA_BIN = path.join(HERE, "node_modules", ".bin", "sculta");
 const SCRIPTS_DIR = path.join(HERE, "scripts");
+const PARTS_DIR = path.join(HERE, "scripts", "parts"); // T5-3: 可打印校准/实用件
 const MODELS_DIR = path.resolve(HERE, "../../frontend/public/models");
+const PARTS_OUT_DIR = path.resolve(HERE, "../../frontend/public/parts"); // T5-3: STL 产物
 const MANIFEST_PATH = path.resolve(
   HERE,
   "../../frontend/components/printer/twin/model-manifest.js"
 );
+
+// T5-3c 产物入库上限：单文件 <2MB、合计 <10MB
+const MAX_PART_STL_BYTES = 2 * 1024 * 1024;
+const MAX_PART_TOTAL_BYTES = 10 * 1024 * 1024;
 
 /** 每个脚本必须覆盖的锚点（key = ANCHOR_CONTRACT 键，值可为数量下限或 true）。 */
 const REQUIRED_ANCHORS = {
@@ -100,8 +106,15 @@ if (!existsSync(SCULTA_BIN)) {
   fail("未找到 sculta CLI，请先在 tools/sculta 下执行 `npm install`");
 }
 
-const scripts = readdirSync(SCRIPTS_DIR).filter((f) => f.endsWith(".pipe"));
+const scripts = existsSync(SCRIPTS_DIR)
+  ? readdirSync(SCRIPTS_DIR).filter((f) => f.endsWith(".pipe"))
+  : [];
 if (scripts.length === 0) fail("scripts/ 下没有 .pipe 脚本");
+
+// T5-3: parts 子目录（可打印校准/实用件），可选——不存在则跳过
+const partScripts = existsSync(PARTS_DIR)
+  ? readdirSync(PARTS_DIR).filter((f) => f.endsWith(".pipe"))
+  : [];
 
 let anyFailure = false;
 
@@ -220,10 +233,144 @@ function verifyGlb(outPath, script) {
   console.log(`  ✓ ${name}: ${kb} KB, ${tris} tris, 根节点 [${tree.roots.join(", ")}]`);
 }
 
+// —— T5-3：parts 可打印件（lint → 导出 STL → STL 自检）——
+// 校准/实用件与 twin GLB 资产走同一 lint 前置，但产物校验改为 STL 结构
+// 自检（80 字节头 + uint32 三角数 + 50B/三角，见 parts-README.md）。
+for (const script of partScripts) {
+  const scriptPath = path.join(PARTS_DIR, script);
+  const outPath = path.join(PARTS_OUT_DIR, script.replace(/\.pipe$/, ".stl"));
+
+  // 1. lint（与 GLB 资产同标准：clean 且零 findings 才算过）
+  const lint = runSculta(["lint", "--scene", "--json", scriptPath], `lint parts/${script}`);
+  if (lint.status !== 0) {
+    console.error(`✗ parts/${script}: lint 退出码 ${lint.status}`);
+    console.error((lint.stderr || lint.stdout || "").trim());
+    anyFailure = true;
+    continue;
+  }
+  let lintJson;
+  try {
+    lintJson = JSON.parse(lint.stdout.trim().split("\n").pop());
+  } catch {
+    fail(`lint parts/${script}: 输出不是合法 JSON`);
+  }
+  if (lintJson.error) {
+    console.error(`✗ parts/${script}: lint 报错 —— ${lintJson.error}`);
+    anyFailure = true;
+    continue;
+  }
+  if (!lintJson.clean || (lintJson.findings ?? []).length > 0) {
+    console.error(`✗ parts/${script}: lint 未通过`);
+    (lintJson.findings ?? []).forEach((f) =>
+      console.error(`  [${f.severity}|${f.code}] ${f.part}: ${f.message}`)
+    );
+    anyFailure = true;
+    continue;
+  }
+  console.log(`✓ parts/${script}: lint 通过`);
+
+  if (checkOnly) {
+    if (existsSync(outPath)) {
+      try {
+        verifyPartStl(outPath);
+      } catch (err) {
+        console.error(`✗ parts/${script}: STL 校验失败 —— ${err.message}`);
+        anyFailure = true;
+      }
+    } else {
+      console.log(`  (--check) ${path.basename(outPath)} 尚未生成，跳过 STL 校验`);
+    }
+    continue;
+  }
+
+  // 2. 导出 STL（sculta 原生 --out xxx.stl，mm 单位）
+  const ev = runSculta(
+    ["eval", "--scene", "--out", outPath, scriptPath],
+    `eval parts/${script}`
+  );
+  if (ev.status !== 0) {
+    console.error(`✗ parts/${script}: eval 退出码 ${ev.status}`);
+    console.error((ev.stderr || ev.stdout || "").trim());
+    anyFailure = true;
+    continue;
+  }
+
+  // 3. STL 自检
+  try {
+    verifyPartStl(outPath);
+  } catch (err) {
+    console.error(`✗ parts/${script}: STL 校验失败 —— ${err.message}`);
+    anyFailure = true;
+  }
+}
+
+// 产物体积汇总（T5-3c 入库上限）
+if (!checkOnly && partScripts.length > 0) {
+  const stlFiles = existsSync(PARTS_OUT_DIR)
+    ? readdirSync(PARTS_OUT_DIR).filter((f) => f.endsWith(".stl"))
+    : [];
+  const sizes = stlFiles.map((f) => statSync(path.join(PARTS_OUT_DIR, f)).size);
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const oversize = stlFiles.filter((f, i) => sizes[i] > MAX_PART_STL_BYTES);
+  if (oversize.length > 0) {
+    console.error(`✗ parts 产物超单文件上限（<2MB）：${oversize.join(", ")}`);
+    anyFailure = true;
+  }
+  if (total > MAX_PART_TOTAL_BYTES) {
+    console.error(`✗ parts 产物总体积 ${(total / 1024 / 1024).toFixed(2)}MB 超上限 10MB`);
+    anyFailure = true;
+  } else {
+    console.log(`  ✓ parts 产物 ${stlFiles.length} 个，共 ${(total / 1024).toFixed(0)} KB（上限 10MB）`);
+  }
+}
+
+/** 校验 STL（T5-3 parts 产物）：二进制 STL 结构 + 三角数一致 + 落床 + 体积上限。 */
+function verifyPartStl(outPath) {
+  const name = path.basename(outPath);
+  const buf = readFileSync(outPath);
+  if (buf.length < 84) throw new Error(`${name}: 文件不足 84 字节，不是二进制 STL`);
+  // sculta 写入的 STL 头以 "sculta" 起始（80 字节头内，其余为 0）
+  const header = buf.toString("ascii", 0, 6);
+  if (header !== "sculta") {
+    throw new Error(`${name}: STL 头不是 sculta 导出（得到 "${header}"）`);
+  }
+  const tris = buf.readUInt32LE(80);
+  if (tris <= 0) throw new Error(`${name}: 三角形数为 0`);
+  const expected = 84 + 50 * tris;
+  if (buf.length !== expected) {
+    throw new Error(
+      `${name}: 文件长度 ${buf.length} 与三角数 ${tris} 不符（应为 84+50*${tris}=${expected}）`
+    );
+  }
+  // 抽查顶点均为有限数，且整体落在床面之上（z >= -0.01，打印朝向正确）
+  let zMin = Infinity;
+  for (let t = 0; t < tris; t += 1) {
+    const base = 84 + 50 * t + 12;
+    for (let v = 0; v < 3; v += 1) {
+      const x = buf.readFloatLE(base + 12 * v);
+      const y = buf.readFloatLE(base + 12 * v + 4);
+      const z = buf.readFloatLE(base + 12 * v + 8);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+        throw new Error(`${name}: 三角形 ${t} 顶点含非有限数`);
+      }
+      if (z < zMin) zMin = z;
+    }
+  }
+  if (zMin < -0.01) {
+    throw new Error(`${name}: 网格最低点 z=${zMin.toFixed(2)}，未落在床面（打印朝向可能不对）`);
+  }
+  if (buf.length > MAX_PART_STL_BYTES) {
+    throw new Error(`${name}: ${(buf.length / 1024 / 1024).toFixed(2)}MB 超单文件上限 2MB`);
+  }
+  console.log(
+    `  ✓ ${name}: ${(buf.length / 1024).toFixed(1)} KB, ${tris} tris, zmin=${zMin.toFixed(2)}`
+  );
+}
+
 if (anyFailure) fail("存在未通过的脚本/产物，见上方 ✗ 条目");
 
 console.log(
   checkOnly
-    ? "CHECK OK：lint 与（已生成产物的）GLB 校验全部通过"
-    : "BUILD OK：lint + 导出 + GLB 校验全部通过"
+    ? "CHECK OK：lint 与（已生成产物的）校验全部通过"
+    : "BUILD OK：lint + 导出 + 校验全部通过"
 );

@@ -1,0 +1,72 @@
+name: Tests
+
+# T6-3 回归门禁：backend / collector / frontend 三组测试并行，任一失败即门禁失败。
+#
+# 说明：
+# - rtk 是本地开发机的输出过滤工具，CI 上不存在；CI 直接 `python -m pytest`
+#   （与本地 `rtk proxy python -m pytest` 等价）。
+# - lint 暂不纳入门禁：frontend 无 ESLint 配置，`next lint` 交互式不可用
+#   （T0-1c 基线缺口，见 docs/数字孪生优化任务清单.md T0-1 完成记录）；
+#   待补 ESLint 配置后再增加 lint job。
+# - 不使用 nightly / 实验性版本；fail-fast 采用各 job 默认行为。
+on:
+  push:
+  pull_request:
+
+# 同一 ref 上只保留最新一次运行，避免 PR 分支 push 造成的重复排队
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-ci.txt
+      - name: Install backend test dependencies
+        run: pip install -r backend/requirements-ci.txt
+      - name: Run backend tests
+        run: python -m pytest
+        working-directory: backend
+
+  collector:
+    name: collector pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: collector/requirements-ci.txt
+      - name: Install collector test dependencies
+        run: pip install -r collector/requirements-ci.txt
+      - name: Run collector tests
+        run: python -m pytest
+        working-directory: collector
+
+  frontend:
+    name: frontend vitest + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend
+      - name: Run frontend tests
+        run: npm test
+        working-directory: frontend
+      - name: Build frontend
+        run: npm run build
+        working-directory: frontend

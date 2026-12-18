@@ -10,12 +10,19 @@ CSG 建模内核）从声明式 `.pipe` 脚本生成数字孪生 GLB 资产，�
 tools/sculta/
 ├── package.json          # 独立包（不动 frontend/package.json），devDependency 锁 sculta-3d@0.4.7
 ├── package-lock.json     # 锁定构建工具链版本（可复现构建）
-├── build.mjs             # 构建器：lint → 导出 GLB → GLB 自检（锚点命名契约）
+├── build.mjs             # 构建器：lint → 导出 GLB/STL → 校验（GLB 锚点契约 / STL 结构自检）
+├── parts-README.md       # T5-3 可打印件参数手册（建议参数/观察点/预设对照）
 ├── scripts/
 │   ├── a1-sculta.pipe        # A1 简化整机（龙门/喷头/热床/屏幕/机身）
-│   └── ams-lite-sculta.pipe  # AMS Lite 料仓（frame + coil_0..coil_3）
+│   ├── ams-lite-sculta.pipe  # AMS Lite 料仓（frame + coil_0..coil_3）
+│   └── parts/                # T5-3 可打印校准/实用件（.pipe → frontend/public/parts/*.stl）
 └── README.md             # 本文件
 ```
+
+`scripts/parts/` 为 T5-3 可打印件子管线：`sculta eval` 按输出扩展名
+**原生支持二进制 STL 导出**（坐标即 mm），产物校验改为 STL 结构自检
+（`sculta` 头 + uint32 三角数 + 50B/三角 + 落床检查），不要求 GLB 锚点
+命名契约；参数与观察点见 `parts-README.md`，前端入口 `/production/parts`。
 
 ## 使用
 

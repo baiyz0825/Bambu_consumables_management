@@ -1,0 +1,33 @@
+# T5-3b: 壁挂料盘支架 —— sculta 参数化实用件。
+#
+# 适配假设（仓库内未找到料盘规格常量，按 Bambu 常规 1kg 盘标注，
+# 见 tools/sculta/parts-README.md 与 frontend/lib/parts-catalog.js）：
+#   盘外径 ~200mm、厚度 ~67mm、中心孔 ~Ø61mm。
+#
+# 结构：底板（壁挂面，4 个 Ø5.2 螺丝孔）+ 立柱 + 悬臂轴（Ø56 穿盘孔）
+# + 轴端挡盘（Ø68 > Ø61 防滑出）。轴向 y（打印完立柱在后、轴朝前）。
+#
+# 注意：轴为悬臂结构，打印建议加 brim；承重后轴线微下弯属正常。
+#
+# 复现：cd tools/sculta && npm install && node build.mjs
+
+units("mm")
+
+# 底板：90x70x8，4 个螺丝孔 Ø5.2 贯穿
+_base = box(90, 70, 8)
+    | cut(cyl(2.6, 30), at=(-35, -25, 8))
+    | cut(cyl(2.6, 30), at=(35, -25, 8))
+    | cut(cyl(2.6, 30), at=(-35, 25, 8))
+    | cut(cyl(2.6, 30), at=(35, 25, 8))
+    | move(0, 0, 4)
+
+# 立柱：14x70x130，底嵌入底板 4mm
+_post = box(14, 70, 130) | move(0, 0, 4 + 65)
+
+# 悬臂轴：Ø56 x 85，axis=y，从立柱前面伸出，z 中心 110
+_axle = cyl(28, 85, segs=32, axis=y) | move(0, 30 + 42.5, 110)
+
+# 轴端挡盘：Ø68 x 5，防盘滑出
+_flange = cyl(34, 5, segs=32, axis=y) | move(0, 112.5, 110)
+
+spool_holder = union([_base, _post, _axle, _flange]) | pivot("base")

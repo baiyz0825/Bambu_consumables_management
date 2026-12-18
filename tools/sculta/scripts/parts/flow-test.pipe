@@ -1,0 +1,22 @@
+# T5-3a: 流量校准件（单墙方块阵列）—— sculta 参数化校准件。
+#
+# 结构：底板 + 5 个开口单墙方块（壁厚 0.45mm ≈ 1 条挤出线宽），
+# 自左（x 负）到右（x 正）对应流量 90%/95%/100%/105%/110%，
+# 打印后用卡尺量各方块壁厚：等于 0.45 的那段流量即校准值
+# （详见 tools/sculta/parts-README.md）。
+#
+# 底板用于把 5 个方块连成单一水密壳（lint 要求），也方便取下观察。
+#
+# 复现：cd tools/sculta && npm install && node build.mjs
+
+units("mm")
+
+# 底板：z 0..2，长 170 覆盖 5 个方块
+_plate = box(170, 34, 2) | move(0, 0, 1)
+
+# 单墙方块：20x20 外框，壁 0.45，高 10，底嵌入底板 1mm，顶部开口
+def wallcube(i) = box(20, 20, 10)
+    | shell(0.45, open_top=true)
+    | move(-60 + i * 30, 0, 6)
+
+flow_test = union([_plate] + [wallcube(i) for i in range(5)]) | pivot("base")

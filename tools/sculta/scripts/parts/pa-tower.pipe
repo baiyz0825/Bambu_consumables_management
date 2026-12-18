@@ -1,0 +1,30 @@
+# T5-3a: PA（压力提前量）回抽测试件（分段柱）—— sculta 参数化校准件。
+#
+# 结构：底板 + 6 根分段柱，每柱 4 段 Ø12x8mm 圆柱，柱间留水平缝隙
+# （自左到右缝隙 0.4/0.8/1.2/1.6/2.0/2.4mm，跨缝拉丝程度反映 PA/回抽
+# 是否合适）。观察跨缝的拉丝与柱面接缝质量，见 tools/sculta/parts-README.md。
+#
+# 柱与底板嵌入 1mm 连成单一水密壳。
+#
+# 复现：cd tools/sculta && npm install && node build.mjs
+
+units("mm")
+
+_plate = box(150, 20, 2) | move(0, 0, 1)
+
+# 柱：4 段圆柱，段高 8，段间隙 g，第 k 段 z 中心 = 5 + k*(8+g)（底嵌入底板）。
+# 每柱背面加一条 2x2 脊条把 4 段连成单壳（lint 要求连通），正面跨缝
+# 仍敞开——拉丝在正面缝隙间观察，不受背脊影响。
+def pillar(g, x) = union([
+    cyl(6, 8, segs=24) | move(x, 0, 5 + k * (8 + g)) for k in range(4)
+] + [box(2, 2, 40) | move(x, -6.5, 20.75)])
+
+pa_tower = union([
+    _plate,
+    pillar(0.4, -60),
+    pillar(0.8, -36),
+    pillar(1.2, -12),
+    pillar(1.6, 12),
+    pillar(2.0, 36),
+    pillar(2.4, 60)
+]) | pivot("base")

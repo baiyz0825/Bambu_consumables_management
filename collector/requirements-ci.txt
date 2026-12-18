@@ -1,0 +1,22 @@
+# T6-3 回归门禁：collector 测试专用最小依赖（CI 用）。
+# 推导方法：grep collector/collector + collector/tests 的顶层 import 得到第三方包，
+# 版本 = 本机 conda base（Python 3.12.9）实测通过全量 pytest 的版本（pip show）。
+# 精确 pin 以保证 CI 结果可复现（与 backend/requirements-ci.txt 同一原则）。
+# 运行方式：CI 直接 `python -m pytest`（rtk 只是本地输出过滤工具，CI 上不存在）。
+
+# MQTT 采集主链路（collector/main.py 顶层 import paho.mqtt.client）
+paho-mqtt==2.1.0
+# JSON 高性能序列化（main.py 顶层 import）
+orjson==3.11.7
+# db/session.py 模块级 create_async_engine(sqlite+aiosqlite://...) → 驱动 + greenlet 硬依赖
+SQLAlchemy==2.0.48
+aiosqlite==0.22.1
+greenlet==3.3.2
+# core/config.py Settings
+pydantic==2.10.3
+pydantic-settings==2.13.1
+# 凭据/访问码加解密
+cryptography==43.0.3
+
+# 测试
+pytest==9.0.2

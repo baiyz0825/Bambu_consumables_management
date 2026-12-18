@@ -16,6 +16,12 @@ const ENTRIES = [
     badge: "文件"
   },
   {
+    href: "/production/parts",
+    title: "校准与实用件",
+    description: "下载 sculta 参数化生成的温度塔、流量、PA、首层校准件与料盘支架等 STL，附建议参数与观察点。",
+    badge: "校准"
+  },
+  {
     href: "/settings/swap-codes",
     title: "换盘码管理",
     description: "查看与调整换盘 G-code 预设参数，实时渲染预览与耗时估算。",

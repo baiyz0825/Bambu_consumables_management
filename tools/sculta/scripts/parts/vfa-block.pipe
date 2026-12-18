@@ -1,0 +1,24 @@
+# T5-3a: VFA（振纹/垂直细纹）测试方块 —— sculta 参数化校准件。
+#
+# 结构：底板 + 薄墙竖板（60x6x70，大平面在 ±y）+ 前后各 5 条竖肋。
+# 竖板大平面在不同速度/加速度下打印会暴露振纹（ghosting/VFA）；
+# 竖肋作为高度基准便于观察。建议用「高度范围修饰」分段提速打印。
+# 观察点见 tools/sculta/parts-README.md。
+#
+# 复现：cd tools/sculta && npm install && node build.mjs
+
+units("mm")
+
+# 底板：70x24x3
+_base = box(70, 24, 3) | move(0, 0, 1.5)
+
+# 竖板：60x6x70，底嵌入底板 2mm
+_wall = box(60, 6, 70) | move(0, 0, 3 + 33)
+
+# 竖肋：2x4x50，嵌入竖板 2mm（y 方向），前后各 5 条，间距 12mm
+def rib(i) = union([
+    box(2, 4, 50) | move(-24 + i * 12, 2, 3 + 25),
+    box(2, 4, 50) | move(-24 + i * 12, -2, 3 + 25)
+])
+
+vfa_block = union([_base, _wall] + [rib(i) for i in range(5)]) | pivot("base")

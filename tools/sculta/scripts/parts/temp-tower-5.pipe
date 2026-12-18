@@ -1,0 +1,15 @@
+# T5-3a: 温度塔（5 段，PLA 用）—— sculta 参数化校准件。
+#
+# 结构：5 段 12x12x10mm 阶梯塔，每段沿 y 交错偏移 6mm 形成台阶，
+# 自下而上段号 0..4，高度对应温度见 tools/sculta/parts-README.md
+# （建议 PLA：220/215/210/205/200 自下而上，每段 10mm）。
+#
+# 复现：cd tools/sculta && npm install && node build.mjs
+# 坐标约定同 a1-sculta.pipe：Z-up，mm。
+
+units("mm")
+
+# 段 i：截面 12x12，高 10，z 中心 10*i+5，y 偏移形成台阶便于辨认段序
+def block(i) = box(12, 12, 10) | move(0, (i - 2) * 6, 10 * i + 5)
+
+temp_tower_5 = [block(i) for i in range(5)] | pivot("base")

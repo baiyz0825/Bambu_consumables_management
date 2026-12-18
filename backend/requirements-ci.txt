@@ -1,0 +1,37 @@
+# T6-3 回归门禁：backend 测试专用最小依赖（CI 用）。
+# 推导方法：grep backend/app + backend/tests 的顶层 import 得到第三方包，
+# 版本 = 本机 conda base（Python 3.12.9）实测通过全量 pytest 的版本（pip show）。
+# 注意：必须精确 pin。实测 fastapi 0.168.x（2026-12 解析到的最新版）会导致
+# app.main 的 include_router 路由注册丢失（test_camera_routes_registered 失败），
+# 因此不用 >= 下限，锁死为已验证版本。
+# 运行方式：CI 直接 `python -m pytest`（rtk 只是本地输出过滤工具，CI 上不存在）。
+#
+# lint 暂缺：frontend 无 ESLint 配置，`next lint` 交互式不可用（T0-1c 基线记录
+# 的缺口，见 docs/数字孪生优化任务清单.md T0-1 完成记录），故 CI 暂不含 lint。
+
+# -- Web 框架与测试客户端 -------------------------------------------------
+# app 全链路路由 + fastapi.testclient.TestClient（test_camera / test_controls_confirm 等）
+fastapi==0.116.1
+# TestClient 传输层
+httpx==0.25.2
+pydantic==2.10.3
+pydantic-settings==2.13.1
+# plate_merger 文件上传表单（UploadFile/Form 需要）
+python-multipart==0.0.32
+
+# -- 数据库 ---------------------------------------------------------------
+# app/db/session.py 模块级 create_async_engine(settings.database_url)，
+# 默认 sqlite+aiosqlite:// → 驱动 + SQLAlchemy 异步依赖 greenlet 均为 import 硬依赖
+SQLAlchemy==2.0.48
+aiosqlite==0.22.1
+greenlet==3.3.2
+
+# -- 打印机协议与发现 ------------------------------------------------------
+# app/api/routers/printers.py 顶层 import zeroconf（bambu_discovery）
+zeroconf==0.148.0
+# paho-mqtt：bambu_protocol / plate_merger dispatch（函数内懒加载，测试会触达）
+paho-mqtt==2.1.0
+cryptography==43.0.3
+
+# -- 测试 ------------------------------------------------------------------
+pytest==9.0.2
