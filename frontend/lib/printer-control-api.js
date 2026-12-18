@@ -14,10 +14,16 @@ import { apiBaseUrl, fetchJson } from "./api";
  *
  * 错误约定（前端据此区分视觉提示）：
  *
- * - `400` 参数不合法 / G-code 未过白名单 / 温度超上限 → 提示用户改参数；
- * - `409` 打印中拒绝运动控制 → 状态冲突（不是参数错）；
+ * - `400` 参数不合法 / G-code 未过白名单 / 温度超上限 / 确认码非法或过期
+ *   （T4-3a 两阶段确认）→ 提示用户改参数或重新发起；
+ * - `409` 打印中拒绝运动控制 / 预检冲突（冷挤出保护等）→ 状态冲突（不是参数错）；
  * - `502` 打印机 MQTT 不可达 → 上游设备不可达（响应体仍是 `{accepted:false, detail}`）；
  * - `404` 打印机不存在。
+ *
+ * 两阶段确认（T4-3b/d）：破坏性动作首调返回 `200 {require_confirm: true,
+ * confirm_token, action, impact, would_*}`（不执行）；UI 弹确认框展示中文
+ * `impact`，用户点确认才带 `confirm_token` 重放，点取消静默丢弃。解析函数
+ * 见 `pickConfirmRequest`（纯函数，供组件与测试共用）。
  */
 
 const PRINTERS = "/printers";
@@ -30,6 +36,17 @@ function printerPath(printerId, suffix = "") {
 /** 统一 POST：无请求体时只发 method（后端这些端点都不带 body）。 */
 function post(path, body) {
   return fetchJson(path, body === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify(body) });
+}
+
+/**
+ * 统一 POST（T4-3d 两阶段版）：破坏性动作首调拿到 `require_confirm` +
+ * `confirm_token` 后，由 UI 弹确认框；用户点确认才带 `confirm_token` 重放。
+ * `confirmToken` 为空时请求体保持与旧版一致（无则不发 body）。
+ */
+function postControl(printerId, suffix, body, confirmToken) {
+  if (!confirmToken) return post(printerPath(printerId, suffix), body);
+  const payload = { ...(body ?? {}), confirm_token: confirmToken };
+  return post(printerPath(printerId, suffix), payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -65,14 +82,20 @@ export function pausePrint(printerId) {
   return post(printerPath(printerId, "/pause"));
 }
 
-/** 恢复打印（`print.resume`）。 */
-export function resumePrint(printerId) {
-  return post(printerPath(printerId, "/resume"));
+/**
+ * 恢复打印（`print.resume`）——后端已列入破坏性动作（两阶段确认）。
+ * @param {string} [confirmToken] 二次调用携带的确认码。
+ */
+export function resumePrint(printerId, confirmToken = null) {
+  return postControl(printerId, "/resume", undefined, confirmToken);
 }
 
-/** 停止打印（`print.stop`）——**不可恢复**，前端必须二次确认。 */
-export function stopPrint(printerId) {
-  return post(printerPath(printerId, "/stop"));
+/**
+ * 停止打印（`print.stop`）——**不可恢复**，后端强制两阶段确认。
+ * @param {string} [confirmToken] 二次调用携带的确认码。
+ */
+export function stopPrint(printerId, confirmToken = null) {
+  return postControl(printerId, "/stop", undefined, confirmToken);
 }
 
 /** 速度档位：1=静音 2=标准 3=运动 4=狂暴。 */
@@ -96,19 +119,19 @@ export function setLed(printerId, { node = "chamber_light", mode = "on" } = {}) 
 // 温度（走 G-code 白名单端点：M104 喷嘴 / M140 热床）
 // ---------------------------------------------------------------------------
 
-/** 单行 G-code（后端会做白名单与温度上限校验）。 */
-export function sendGcode(printerId, line) {
-  return post(printerPath(printerId, "/gcode"), { line: String(line ?? "").trim() });
+/** 单行 G-code（后端会做白名单与温度上限校验；高危子集走两阶段确认）。 */
+export function sendGcode(printerId, line, confirmToken = null) {
+  return postControl(printerId, "/gcode", { line: String(line ?? "").trim() }, confirmToken);
 }
 
-/** 设定喷嘴目标温度，发 `M104 S{temp}`。 */
-export function setNozzleTemp(printerId, temp) {
-  return sendGcode(printerId, `M104 S${Math.round(Number(temp))}`);
+/** 设定喷嘴目标温度，发 `M104 S{temp}`（两阶段确认）。 */
+export function setNozzleTemp(printerId, temp, confirmToken = null) {
+  return sendGcode(printerId, `M104 S${Math.round(Number(temp))}`, confirmToken);
 }
 
-/** 设定热床目标温度，发 `M140 S{temp}`。 */
-export function setBedTemp(printerId, temp) {
-  return sendGcode(printerId, `M140 S${Math.round(Number(temp))}`);
+/** 设定热床目标温度，发 `M140 S{temp}`（两阶段确认）。 */
+export function setBedTemp(printerId, temp, confirmToken = null) {
+  return sendGcode(printerId, `M140 S${Math.round(Number(temp))}`, confirmToken);
 }
 
 // ---------------------------------------------------------------------------
@@ -120,23 +143,23 @@ export function setBedTemp(printerId, temp) {
  * @param {{axis: "X"|"Y"|"Z", distance: number, speed?: number|null}} options
  *        distance 绝对值 ≤ 200mm；speed 缺省 3000，范围 60-12000 mm/min。
  */
-export function moveAxis(printerId, { axis, distance, speed = null }) {
+export function moveAxis(printerId, { axis, distance, speed = null }, confirmToken = null) {
   const payload = { axis, distance: Number(distance) };
   if (speed !== null && speed !== undefined && String(speed).trim() !== "") payload.speed = Number(speed);
-  return post(printerPath(printerId, "/move"), payload);
+  return postControl(printerId, "/move", payload, confirmToken);
 }
 
-/** 回零（`G28`）；axes 缺省 "XYZ"，可为 "X"/"Z"/"XY"。 */
-export function homeAxes(printerId, axes = "XYZ") {
-  return post(printerPath(printerId, "/home"), { axes });
+/** 回零（`G28`）；axes 缺省 "XYZ"，可为 "X"/"Z"/"XY"（两阶段确认）。 */
+export function homeAxes(printerId, axes = "XYZ", confirmToken = null) {
+  return postControl(printerId, "/home", { axes }, confirmToken);
 }
 
 /**
- * 挤出 / 回抽，正数进料、负数退料。
- * 绝对值 ≤ 100mm，且**需喷嘴已加热**，否则固件冷挤出保护会拒绝。
+ * 挤出 / 回抽，正数进料、负数退料（两阶段确认）。
+ * 绝对值 ≤ 100mm，且**需喷嘴已加热**，否则后端预检 409 / 固件冷挤出保护会拒绝。
  */
-export function extrudeFilament(printerId, distance) {
-  return post(printerPath(printerId, "/extrude"), { distance: Number(distance) });
+export function extrudeFilament(printerId, distance, confirmToken = null) {
+  return postControl(printerId, "/extrude", { distance: Number(distance) }, confirmToken);
 }
 
 // ---------------------------------------------------------------------------
@@ -144,18 +167,86 @@ export function extrudeFilament(printerId, distance) {
 // ---------------------------------------------------------------------------
 
 /**
- * AMS 换料。
+ * AMS 换料（两阶段确认）。
  * @param {number} target 0-3 为 AMS 四槽，254/255 为外挂料盘。
  */
-export function amsChange(printerId, target) {
-  return post(printerPath(printerId, "/ams/change"), { target: Number(target) });
+export function amsChange(printerId, target, confirmToken = null) {
+  return postControl(printerId, "/ams/change", { target: Number(target) }, confirmToken);
 }
 
 /**
- * 校准位掩码（1-15，按位或）：1=调平 2=震动 4=流量 8=电机噪音。
+ * 校准位掩码（1-15，按位或）：1=调平 2=震动 4=流量 8=电机噪音（两阶段确认）。
  */
-export function calibrate(printerId, bitmask) {
-  return post(printerPath(printerId, "/calibrate"), { bitmask: Number(bitmask) });
+export function calibrate(printerId, bitmask, confirmToken = null) {
+  return postControl(printerId, "/calibrate", { bitmask: Number(bitmask) }, confirmToken);
+}
+
+// ---------------------------------------------------------------------------
+// 两阶段确认（T4-3d）：`require_confirm` 响应的解析（纯函数，供面板与测试共用）
+// ---------------------------------------------------------------------------
+
+/** 动作键 → 确认框标题（未收录的回退通用标题）。 */
+export const CONFIRM_ACTION_TITLES = {
+  stop: "确认停止打印？",
+  resume: "确认恢复打印？",
+  ams_change: "确认切换 AMS 槽位？",
+  ams_control: "确认 AMS 进/退料操作？",
+  calibrate: "确认开始校准？",
+  move: "确认移动轴？",
+  home: "确认回零？",
+  extrude: "确认挤出 / 退料？",
+  gcode: "确认下发 G-code？"
+};
+
+/** `would_*` 字段 → 中文标签（未收录的原样展示键名）。 */
+const WOULD_FIELD_LABELS = {
+  would_command: "将下发命令",
+  would_line: "指令内容",
+  would_target: "目标槽位",
+  would_param: "动作参数",
+  would_bitmask: "位掩码",
+  would_items: "校准项目",
+  would_axis: "运动轴",
+  would_distance: "距离（mm）",
+  would_speed: "速度（mm/min）",
+  would_axes: "回零轴"
+};
+
+/**
+ * 从首调响应里提取确认信息；不是两阶段响应（或缺 token）返回 `null`。
+ *
+ * @returns {{token:string, action:string, title:string, impact:string, hint:string|null, details:Array<[string, string]>}|null}
+ */
+export function pickConfirmRequest(res) {
+  if (!res || typeof res !== "object" || res.require_confirm !== true) return null;
+  const token = typeof res.confirm_token === "string" ? res.confirm_token.trim() : "";
+  if (!token) return null;
+  const action = typeof res.action === "string" ? res.action : "";
+  return {
+    token,
+    action,
+    title: CONFIRM_ACTION_TITLES[action] || "确认执行该破坏性操作？",
+    impact:
+      typeof res.impact === "string" && res.impact.trim()
+        ? res.impact.trim()
+        : "该操作属于破坏性操作，执行后可能无法撤销，请确认当前状态后再继续。",
+    hint: typeof res.hint === "string" && res.hint.trim() ? res.hint.trim() : null,
+    details: collectWouldFields(res)
+  };
+}
+
+/** 收集响应中的 `would_*` 字段，转成 `[中文标签, 值]` 列表（顺序按键名排序稳定展示）。 */
+export function collectWouldFields(res) {
+  if (!res || typeof res !== "object") return [];
+  return Object.keys(res)
+    .filter((k) => k.startsWith("would_"))
+    .sort()
+    .map((k) => [WOULD_FIELD_LABELS[k] || k, String(res[k])]);
+}
+
+/** `would_*` 键 → 中文标签（暴露给测试）。 */
+export function describeWouldKey(key) {
+  return WOULD_FIELD_LABELS[key] || key;
 }
 
 // ---------------------------------------------------------------------------

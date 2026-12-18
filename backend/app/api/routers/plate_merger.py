@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
-from app.core.lru import LRUCache, env_int
+from app.core.lru import LRUCache, env_float, env_int
 from app.db.models.merged_artifact import MergedArtifact
 from app.db.models.normalized_event import NormalizedEvent
 from app.db.models.printer import Printer
@@ -62,6 +62,7 @@ from app.plate_merger.layers import LayerIndex, compute_layer_times, plate_start
 from app.plate_merger.models import PlateInfo
 from app.plate_merger.planner import PlateJob
 from app.plate_merger.presets import EDITABLE_FIELDS, resolve_preset
+from app.services.print_risk import RISK_SCHEMA_VERSION, build_risk_payload
 from app.services.usage_service import (
     SOURCE_EXACT,
     SOURCE_ESTIMATED,
@@ -627,6 +628,53 @@ async def get_artifact_layers(
         _LAYER_CACHE.put(cache_key, cached)
 
     return {"file_name": artifact.file_name, **_slice_layer_payload(cached, from_layer, to_layer)}
+
+
+#: 风险检查缓存（T4-4b）：短 TTL 兜底「同名产物文件被覆盖重算」的窗口，
+#: 容量 / TTL 可由环境变量覆盖；设为 0 完全禁用（每次重新解析 3MF）。
+_RISK_CACHE = LRUCache(
+    env_int("RISK_CACHE_SIZE", 8),
+    ttl_s=env_float("RISK_CACHE_TTL_S", 60.0),
+)
+
+
+def _build_artifact_risk_payload(path: Path) -> dict:
+    """产物 → 风险检查报告（阻塞，调用方负责放线程池）。"""
+    return build_risk_payload(path)
+
+
+@router.get("/artifacts/{artifact_id}/checks")
+async def get_artifact_checks(artifact_id: UUID, db: AsyncSession = Depends(get_db)) -> dict:
+    """返回产物的打印前风险检查（T4-4，启发式，仅供参考）。
+
+    对产物 3MF 的网格几何与切片元数据做启发式检查（贴床面积 / 薄壁 /
+    高窄比 / 构建体积 / 耗材×热床温度 / 切片器警告），按盘分组返回。
+    KIND_MERGED 产物按其盘数逐盘返回；source_3mf 通常为单盘。
+    结果为启发式提示而非切片仿真结论，前端必须保留 ``note`` 的免责语义。
+    """
+    artifact = await db.get(MergedArtifact, artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="产物不存在")
+
+    path = _artifact_path(artifact)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="产物文件已不存在")
+
+    # 缓存键带 mtime_ns：同名覆盖（重新合盘 / 重新登记）后自然失效
+    cache_key = f"v{RISK_SCHEMA_VERSION}:{artifact.file_name}:{path.stat().st_mtime_ns}"
+    cached = _RISK_CACHE.get(cache_key)
+    if cached is None:
+        try:
+            cached = await asyncio.to_thread(_build_artifact_risk_payload, path)
+        except Exception as exc:  # noqa: BLE001 - 解析失败原因需要原样透出
+            raise HTTPException(status_code=422, detail=f"3MF 解析失败：{exc}") from exc
+        _RISK_CACHE.put(cache_key, cached)
+
+    return {
+        "artifact_id": str(artifact_id),
+        "kind": _artifact_kind(artifact),
+        **cached,
+    }
 
 
 def _md5_of(path: Path) -> str:

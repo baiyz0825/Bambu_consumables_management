@@ -207,6 +207,20 @@ export function getArtifactGeometry(artifactId, { maxTriangles = 200000 } = {}) 
   );
 }
 
+/**
+ * 产物的打印前风险检查（数字孪生 T4-4，启发式，仅供参考）。
+ * 返回 `{ artifact_id, kind, schema_version, file_name, note, build_volume,
+ * plate_count, plates: [{plate_index, plate_name, object_ids, checks: [...]}],
+ * summary: {ok, info, warning, error} }`。
+ * check 结构：`{ code, severity: "ok"|"info"|"warning"|"error", title, message, detail }`。
+ * 解析失败（非 3MF / 损坏）后端返回 422。
+ */
+export function getArtifactChecks(artifactId) {
+  return fetchJson(`${PM}/artifacts/${encodeURIComponent(artifactId)}/checks`, {
+    timeoutMs: 60000
+  });
+}
+
 /** 版本指纹探测 */
 export function probe(path) {
   return fetchJson(`${PM}/probe`, {

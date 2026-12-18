@@ -33,6 +33,7 @@ import { NativeSelect } from "../../../components/ui/native-select";
 import { MergeAdvancedParams } from "../../../components/production/merge-advanced-params";
 import { MergeSoundEditor } from "../../../components/production/merge-sound-editor";
 import SourceArtifactPanel from "../../../components/production/source-3mf-upload";
+import { ArtifactRiskPanel } from "../../../components/production/artifact-risk-card";
 
 // 后端 MergeIn 的默认预设（预设接口异常时兜底，避免发出空串）
 const DEFAULT_PRESET = "builtin:a1-conservative";
@@ -1315,6 +1316,9 @@ export default function Page() {
 
       {/* T2-5：普通 3MF 层索引入口（不经合盘，供数字孪生预览） */}
       <SourceArtifactPanel />
+
+      {/* T4-4：产物打印前风险检查（启发式提示，按产物展示风险摘要） */}
+      <ArtifactRiskPanel />
 
       <Dialog
         open={Boolean(warningsDialog)}

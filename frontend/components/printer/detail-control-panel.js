@@ -16,6 +16,7 @@ import {
   motionLockedReason,
   moveAxis,
   pausePrint,
+  pickConfirmRequest,
   resumePrint,
   sendGcode,
   setBedTemp,
@@ -112,7 +113,9 @@ function Section({ title, description, children, locked = false, lockedText = ""
 export function DetailControlPanel({ printerId, liveState, onRefresh }) {
   const [pending, setPending] = useState(null);
   const [lastError, setLastError] = useState(null);
-  const [stopOpen, setStopOpen] = useState(false);
+  // T4-3d：后端返回 `require_confirm` 时暂存的确认信息（token + 中文影响说明）。
+  // 点「确认执行」才带码重放；点「取消」静默丢弃，不产生任何请求。
+  const [confirmRequest, setConfirmRequest] = useState(null);
 
   // 温度
   const [tempMode, setTempMode] = useState("nozzle");
@@ -151,15 +154,34 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
       ? formatTempPair(liveState?.nozzle_temper, liveState?.nozzle_target_temper)
       : formatTempPair(liveState?.bed_temper, liveState?.bed_target_temper);
 
-  /** 统一的下发流程：loading → 成功 toast / 失败 toast，成功后触发一次状态刷新。 */
-  async function run(key, fn, okMessage) {
+  /**
+   * 统一的下发流程（T4-3d 两阶段）：loading → 若后端返回 `require_confirm`
+   * 则弹确认框（不执行、不报错）→ 用户确认后带 `confirm_token` 重放 →
+   * 成功 toast / 失败 toast，成功后触发一次状态刷新。
+   *
+   * @param {string} key 按钮/loading 标识
+   * @param {(confirmToken: string|null) => Promise<object>} fn 下发函数，
+   *        接受二次调用要携带的确认码（首调传 null）
+   * @param {string} okMessage 成功 toast 兜底文案
+   * @param {string|null} [confirmToken] 确认框「确认执行」时传入的确认码
+   */
+  async function run(key, fn, okMessage, confirmToken = null) {
     if (!printerId || busy) return false;
     setPending(key);
     setLastError(null);
     try {
-      const res = await fn();
+      const res = await fn(confirmToken);
+      const confirmInfo = pickConfirmRequest(res);
+      if (confirmInfo) {
+        // 首调命中破坏性动作：暂存确认信息，等用户决定，本次不算成功也不算失败
+        setConfirmRequest({ ...confirmInfo, key, fn, okMessage });
+        return false;
+      }
       const detail = res && typeof res.detail === "string" && res.detail.trim() ? res.detail.trim() : null;
-      toast.success(detail || okMessage);
+      const hint = res && typeof res.hint === "string" && res.hint.trim() ? res.hint.trim() : null;
+      const warning = res && typeof res.warning === "string" && res.warning.trim() ? res.warning.trim() : null;
+      const desc = [hint, warning].filter(Boolean).join("　") || null;
+      toast.success(detail || okMessage, { description: desc });
       if (typeof onRefresh === "function") onRefresh();
       return true;
     } catch (err) {
@@ -172,6 +194,14 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
     } finally {
       setPending(null);
     }
+  }
+
+  /** 确认框「确认执行」：带码重放原请求（token 由后端校验绑定与单次使用）。 */
+  async function confirmExecute() {
+    if (!confirmRequest || busy) return;
+    const { token, key, fn, okMessage } = confirmRequest;
+    setConfirmRequest(null);
+    await run(key, fn, okMessage, token);
   }
 
   /** 前端本地校验失败：不发请求，直接提示（避免把可预判的错误丢给后端）。 */
@@ -197,7 +227,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
     }
     run(
       "temp",
-      () => (tempMode === "nozzle" ? setNozzleTemp(printerId, value) : setBedTemp(printerId, value)),
+      (t) => (tempMode === "nozzle" ? setNozzleTemp(printerId, value, t) : setBedTemp(printerId, value, t)),
       `已下发 ${label}目标温度 ${value} ℃`
     );
   }
@@ -217,7 +247,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
       rejectLocal("移动速度需在 60-12000 mm/min 之间（留空则用默认 3000）");
       return;
     }
-    run("move", () => moveAxis(printerId, { axis, distance, speed }), `已下发移动 ${axis}${distance}mm`);
+    run("move", (t) => moveAxis(printerId, { axis, distance, speed }, t), `已下发移动 ${axis}${distance}mm`);
   }
 
   function submitExtrude() {
@@ -230,7 +260,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
       rejectLocal("单次挤出不能超过 100 mm");
       return;
     }
-    run("extrude", () => extrudeFilament(printerId, distance), `已下发挤出 ${distance}mm`);
+    run("extrude", (t) => extrudeFilament(printerId, distance, t), `已下发挤出 ${distance}mm`);
   }
 
   function submitCalibrate() {
@@ -239,7 +269,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
       rejectLocal("校准位掩码需为 1-15 的整数");
       return;
     }
-    run("calibrate", () => calibrate(printerId, value), `已下发校准（${describeBitmask(value)}）`);
+    run("calibrate", (t) => calibrate(printerId, value, t), `已下发校准（${describeBitmask(value)}）`);
   }
 
   function submitGcode() {
@@ -252,7 +282,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
       rejectLocal("只允许单行 G-code，禁止一次提交多条指令");
       return;
     }
-    run("gcode", () => sendGcode(printerId, line), `已下发 G-code：${line.split(/\s+/)[0].toUpperCase()}`);
+    run("gcode", (t) => sendGcode(printerId, line, t), `已下发 G-code：${line.split(/\s+/)[0].toUpperCase()}`);
   }
 
   const errorTone = lastError ? toneOf(lastError.kind) : null;
@@ -296,13 +326,17 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
             </Button>
             <Button
               variant="outline"
-              onClick={() => run("resume", () => resumePrint(printerId), "恢复命令已下发")}
+              onClick={() => run("resume", (t) => resumePrint(printerId, t), "恢复命令已下发")}
               disabled={busy}
             >
               {pending === "resume" ? "下发中…" : "恢复"}
             </Button>
-            <Button variant="destructive" onClick={() => setStopOpen(true)} disabled={busy}>
-              停止打印
+            <Button
+              variant="destructive"
+              onClick={() => run("stop", (t) => stopPrint(printerId, t), "停止命令已下发")}
+              disabled={busy}
+            >
+              {pending === "stop" ? "下发中…" : "停止打印"}
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
@@ -516,7 +550,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                onClick={() => run("home-xyz", () => homeAxes(printerId, "XYZ"), "已下发全轴回零")}
+                onClick={() => run("home-xyz", (t) => homeAxes(printerId, "XYZ", t), "已下发全轴回零")}
                 disabled={busy || motionLocked}
               >
                 {pending === "home-xyz" ? "下发中…" : "全轴 XYZ"}
@@ -525,7 +559,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
                 <Button
                   key={a}
                   variant="outline"
-                  onClick={() => run(`home-${a}`, () => homeAxes(printerId, a), `已下发 ${a} 轴回零`)}
+                  onClick={() => run(`home-${a}`, (t) => homeAxes(printerId, a, t), `已下发 ${a} 轴回零`)}
                   disabled={busy || motionLocked}
                 >
                   {pending === `home-${a}` ? "下发中…" : `${a} 轴`}
@@ -595,7 +629,7 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
               <Button
                 className="w-full"
                 variant="outline"
-                onClick={() => run("ams", () => amsChange(printerId, Number(amsTarget)), `已下发 AMS 切换到 ${amsTarget}`)}
+                onClick={() => run("ams", (t) => amsChange(printerId, Number(amsTarget), t), `已下发 AMS 切换到 ${amsTarget}`)}
                 disabled={busy}
               >
                 {pending === "ams" ? "下发中…" : "切换槽位"}
@@ -686,28 +720,38 @@ export function DetailControlPanel({ printerId, liveState, onRefresh }) {
         </CardContent>
       </Card>
 
-      {/* —— 停止打印二次确认（不可恢复）—— */}
-      <Dialog open={stopOpen} onOpenChange={setStopOpen}>
+      {/* —— 两阶段确认框（T4-3d，覆盖所有破坏性动作，后端下发中文影响说明）—— */}
+      <Dialog
+        open={confirmRequest !== null}
+        onOpenChange={(open) => {
+          // 关闭 = 取消：静默丢弃确认码，不发任何请求
+          if (!open) setConfirmRequest(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>确认停止打印？</DialogTitle>
+            <DialogTitle>{confirmRequest?.title ?? "确认执行该操作？"}</DialogTitle>
             <DialogDescription>
-              停止命令不可恢复：当前任务会被立即中断，已打印部分无法继续。请确认平台上没有需要保留的成品。
+              {confirmRequest?.impact ?? ""}
+              {confirmRequest?.hint ? `（${confirmRequest.hint}）` : ""}
             </DialogDescription>
           </DialogHeader>
+          {confirmRequest?.details?.length ? (
+            <ul className="space-y-1 rounded-lg border bg-black/[0.02] p-3 text-xs dark:bg-white/[0.04]">
+              {confirmRequest.details.map(([label, value]) => (
+                <li key={label} className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">{label}</span>
+                  <span className="break-all text-right font-medium">{value}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setStopOpen(false)} disabled={pending === "stop"}>
+            <Button variant="outline" onClick={() => setConfirmRequest(null)} disabled={busy}>
               取消
             </Button>
-            <Button
-              variant="destructive"
-              disabled={pending === "stop"}
-              onClick={async () => {
-                const ok = await run("stop", () => stopPrint(printerId), "停止命令已下发");
-                if (ok) setStopOpen(false);
-              }}
-            >
-              {pending === "stop" ? "下发中…" : "确认停止"}
+            <Button variant="destructive" onClick={confirmExecute} disabled={busy}>
+              {busy ? "下发中…" : "确认执行"}
             </Button>
           </DialogFooter>
         </DialogContent>
