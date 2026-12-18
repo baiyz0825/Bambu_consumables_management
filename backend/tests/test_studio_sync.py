@@ -329,18 +329,32 @@ class TestBackupRestore:
             studio_sync.restore_preset("filament", "Tinmorry", "../evil.bak")
         assert excinfo.value.reason == "invalid_name"
 
-    def test_restore_note_reserved_for_t53(
+    def test_restore_missing_preset_from_backup(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """T5-3 预留：backup / restore 响应都带校准回写提示。"""
+        """预设被删除后仍可从备份恢复（不再要求目标文件先存在）。"""
+        _, filament, *_ = _make_config_dir(tmp_path)
+        _env(monkeypatch, tmp_path)
+        backup = studio_sync.backup_preset("filament", "Tinmorry")["backup_file"]
+        (filament / "Tinmorry.json").unlink()
+        result = studio_sync.restore_preset("filament", "Tinmorry", backup)
+        assert result["restored"] is True
+        assert result["snapshot"] is None
+        assert json.loads((filament / "Tinmorry.json").read_text(encoding="utf-8")) == _FILAMENT_PRESET
+        assert studio_sync.external_change_status(filament / "Tinmorry.json")["externally_modified"] is False
+
+    def test_restore_note_points_to_calibration_write(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """backup / restore 响应都带 T7-4 校准写回入口提示。"""
         _make_config_dir(tmp_path)
         _env(monkeypatch, tmp_path)
         backup_result = studio_sync.backup_preset("filament", "Tinmorry")
-        assert "T5-3" in backup_result["note"]
+        assert "/studio/calibrations/write" in backup_result["note"]
         restore_result = studio_sync.restore_preset(
             "filament", "Tinmorry", backup_result["backup_file"]
         )
-        assert "T5-3" in restore_result["note"]
+        assert "/studio/calibrations/write" in restore_result["note"]
 
 
 # --------------------------------------------------------------------------- 状态

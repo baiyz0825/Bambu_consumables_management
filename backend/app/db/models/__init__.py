@@ -11,6 +11,7 @@ from .bambu_cloud_session import BambuCloudSession  # noqa: F401
 from .printer import Printer  # noqa: F401
 from .raw_event import RawEvent  # noqa: F401
 from .spool import Spool  # noqa: F401
+from .studio_calibration import StudioCalibration  # noqa: F401
 from .tray_mapping import TrayMapping  # noqa: F401
 
 from . import ams_color_mapping  # noqa: F401
@@ -25,6 +26,7 @@ from . import printer  # noqa: F401
 from . import print_job  # noqa: F401
 from . import raw_event  # noqa: F401
 from . import spool  # noqa: F401
+from . import studio_calibration  # noqa: F401
 from . import tray_mapping  # noqa: F401
 
 

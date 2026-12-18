@@ -16,9 +16,17 @@ import { fetchJson } from "./api";
  * - `POST /studio/presets/restore`（两阶段）→
  *      首调 { require_confirm: true, confirm_token, action, impact, would_* }；
  *      带码二次调用 { restored: true, snapshot, note, ... }。
+ * - `GET  /studio/calibrations?category=&name=` → { calibrations: [...] }
+ * - `POST /studio/calibrations/write`（两阶段）→
+ *      首调 { require_confirm, confirm_token, action, impact, would_*, preview }；
+ *      带码二次调用 { calibration_id, backup_file, before, after, changes, ... }。
+ * - `POST /studio/calibrations/{id}/rollback`（两阶段）→
+ *      首调 { require_confirm, confirm_token, action, impact, would_* }；
+ *      带码二次调用 { restored, rolled_back, rollback_snapshot_file, ... }。
  *
  * 错误约定：`503` 配置目录 / 账号缺失；`404` 预设或备份不存在；
- * `422` 类别 / 名称非法或 JSON 无效；`400` 恢复确认码非法 / 过期 / 重放。
+ * `422` 类别 / 名称非法、JSON 无效或校准值越界；`409` 写锁冲突 / 预设已被修改 /
+ * 记录已回滚；`400` 确认码非法 / 过期 / 重放。
  */
 
 export const STUDIO_CATEGORIES = [
@@ -26,6 +34,81 @@ export const STUDIO_CATEGORIES = [
   { key: "print", label: "打印工艺" },
   { key: "machine", label: "打印机配置" },
   { key: "printer", label: "打印机型号" }
+];
+
+/** 校准类型（与后端 `CALIBRATION_TYPE_LABELS` 对齐；`other` 不在表单中单独提供）。 */
+export const CALIBRATION_TYPES = [
+  { key: "temperature", label: "温度" },
+  { key: "flow", label: "流量" },
+  { key: "pressure_advance", label: "压力提前" },
+  { key: "combined", label: "组合" }
+];
+
+/**
+ * 校准字段白名单（与后端 `backend/app/services/studio_calibration.py`
+ * 的 `CALIBRATION_FIELDS` 保持一致；后端仍是最终校验权威）。
+ */
+export const CALIBRATION_FIELDS = [
+  {
+    key: "nozzle_temperature",
+    label: "喷嘴温度",
+    group: "temperature",
+    unit: "°C",
+    min: 150,
+    max: 350,
+    step: 1,
+    integer: true
+  },
+  {
+    key: "nozzle_temperature_initial_layer",
+    label: "首层喷嘴温度",
+    group: "temperature",
+    unit: "°C",
+    min: 150,
+    max: 350,
+    step: 1,
+    integer: true
+  },
+  {
+    key: "nozzle_temperature_range_low",
+    label: "喷嘴温度下限",
+    group: "temperature",
+    unit: "°C",
+    min: 150,
+    max: 350,
+    step: 1,
+    integer: true
+  },
+  {
+    key: "nozzle_temperature_range_high",
+    label: "喷嘴温度上限",
+    group: "temperature",
+    unit: "°C",
+    min: 150,
+    max: 350,
+    step: 1,
+    integer: true
+  },
+  {
+    key: "filament_flow_ratio",
+    label: "耗材流量系数",
+    group: "flow",
+    unit: "",
+    min: 0.5,
+    max: 1.5,
+    step: 0.001,
+    integer: false
+  },
+  {
+    key: "pressure_advance",
+    label: "压力提前量（PA）",
+    group: "pressure_advance",
+    unit: "",
+    min: 0,
+    max: 0.2,
+    step: 0.001,
+    integer: false
+  }
 ];
 
 /** Studio 状态（配置目录是否找到）。 */
@@ -81,9 +164,165 @@ export function restorePreset(category, name, backup, confirmToken) {
   });
 }
 
+/** 某预设的校准写回历史（新→旧；可按需传 limit）。 */
+export function listCalibrations(category, name, limit = 50) {
+  const query = new URLSearchParams();
+  if (category) query.set("category", String(category));
+  if (name) query.set("name", String(name));
+  if (limit !== null && limit !== undefined) query.set("limit", String(limit));
+  return fetchJson(`/studio/calibrations?${query.toString()}`);
+}
+
+/**
+ * 把校准结果写回耗材预设（两阶段）：`confirmToken` 为空时首调（返回
+ * `require_confirm`），用户确认后带码二次调用。`expectedMtime` 用于乐观
+ * 并发校验：若期间 Studio 又保存过该预设，后端返回 409。
+ */
+export function writeCalibration({
+  category = "filament",
+  name,
+  calibrationType,
+  values,
+  note,
+  expectedMtime,
+  confirmToken
+}) {
+  const body = { category, name, values };
+  if (calibrationType) body.calibration_type = calibrationType;
+  if (note) body.note = note;
+  if (expectedMtime !== null && expectedMtime !== undefined) {
+    body.expected_mtime = expectedMtime;
+  }
+  if (confirmToken) body.confirm_token = confirmToken;
+  return fetchJson("/studio/calibrations/write", {
+    method: "POST",
+    body: JSON.stringify(body)
+  });
+}
+
+/** 按校准记录回滚（两阶段）；`confirmToken` 为空时首调返回确认信息。 */
+export function rollbackCalibration(calibrationId, confirmToken) {
+  const body = {};
+  if (confirmToken) body.confirm_token = confirmToken;
+  return fetchJson(
+    `/studio/calibrations/${encodeURIComponent(String(calibrationId ?? ""))}/rollback`,
+    { method: "POST", body: JSON.stringify(body) }
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 纯函数（供组件与测试共用）
 // ---------------------------------------------------------------------------
+
+/** 某校准类型可填写的字段列表；未知类型返回空数组。 */
+export function fieldsForCalibrationType(type, fields = CALIBRATION_FIELDS) {
+  if (type === "combined") return fields;
+  return fields.filter((field) => field.group === type);
+}
+
+/** 读取预设某个校准字段的当前标量值（数组取第一项）；无法解析返回 null。 */
+export function extractCalibrationValue(data, key) {
+  const raw = data && typeof data === "object" ? data[key] : undefined;
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof first === "number") return Number.isFinite(first) ? first : null;
+  if (typeof first === "string" && first.trim() !== "") {
+    const number = Number(first.trim());
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
+}
+
+/**
+ * 校验表单输入：空白表示「不改该字段」；否则必须是范围内数字（温度字段须整数）。
+ * @returns {{ values: Record<string, number>, errors: Record<string, string> }}
+ */
+export function validateCalibrationInputs(inputs, fields = CALIBRATION_FIELDS) {
+  const values = {};
+  const errors = {};
+  for (const field of fields) {
+    const raw = inputs ? inputs[field.key] : undefined;
+    if (raw === null || raw === undefined) continue;
+    const text = typeof raw === "string" ? raw.trim() : raw;
+    if (text === "") continue;
+    const number = typeof text === "number" ? text : Number(text);
+    if (!Number.isFinite(number)) {
+      errors[field.key] = "请输入数字";
+      continue;
+    }
+    if (field.integer && !Number.isInteger(number)) {
+      errors[field.key] = "必须是整数";
+      continue;
+    }
+    const unit = field.unit ? ` ${field.unit}` : "";
+    if (number < field.min || number > field.max) {
+      errors[field.key] = `需在 ${field.min}–${field.max}${unit} 之间`;
+      continue;
+    }
+    values[field.key] = number;
+  }
+  if (Object.keys(errors).length === 0 && Object.keys(values).length === 0) {
+    errors._form = "至少填写一个校准字段";
+  }
+  return { values, errors };
+}
+
+/** 校准值展示：空值「—」，整数字段去小数点，带单位时追加单位。 */
+export function formatCalibrationValue(value, field) {
+  if (value === null || value === undefined || value === "") return "—";
+  const number = Number(value);
+  if (!Number.isFinite(number)) return String(value);
+  const text =
+    field?.integer || Number.isInteger(number) ? String(Math.trunc(number)) : String(number);
+  return field?.unit ? `${text} ${field.unit}` : text;
+}
+
+/**
+ * 校准记录 → 变更行列表（按白名单字段顺序）。
+ * 支持直接传 `{ before, after }` 或后端返回的校准记录对象。
+ */
+export function summarizeCalibrationChanges(record, fields = CALIBRATION_FIELDS) {
+  const before = record?.before ?? {};
+  const after = record?.after ?? {};
+  const rows = [];
+  for (const field of fields) {
+    if (!(field.key in before) && !(field.key in after)) continue;
+    const beforeValue = before[field.key] ?? null;
+    const afterValue = after[field.key] ?? null;
+    const beforeText = formatCalibrationValue(beforeValue, field);
+    const afterText = formatCalibrationValue(afterValue, field);
+    rows.push({
+      key: field.key,
+      label: field.label,
+      before: beforeValue,
+      after: afterValue,
+      beforeText,
+      afterText,
+      text: `${beforeText} → ${afterText}`
+    });
+  }
+  return rows;
+}
+
+const CALIBRATION_TYPE_LABELS = {
+  temperature: "温度",
+  flow: "流量",
+  pressure_advance: "压力提前",
+  combined: "组合",
+  other: "其他"
+};
+
+/** 校准类型中文标签（未知值原样返回）。 */
+export function calibrationTypeLabel(type) {
+  return CALIBRATION_TYPE_LABELS[type] ?? type ?? "其他";
+}
+
+/** ISO 时间字符串 → 本地时间（空/非法返回「—」）。 */
+export function formatCalibrationTime(iso) {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString();
+}
 
 /** 值的预览格式：字符串直接展示，其余 JSON 压缩；超长截断。 */
 export function formatPresetValue(value, maxLen = 60) {
@@ -132,7 +371,11 @@ export function translateWouldLabels(details) {
   const labels = {
     would_category: "预设类别",
     would_preset: "预设名",
-    would_backup: "备份文件"
+    would_backup: "备份文件",
+    would_calibration_id: "校准记录",
+    would_calibration_type: "校准类型",
+    would_changes: "字段变化",
+    would_note: "备注"
   };
   return (details ?? []).map(([label, value]) => [labels[label] ?? label, value]);
 }

@@ -45,8 +45,9 @@ Sculta CLI，在临时目录生成 STL 并直接返回下载，不覆盖 `fronte
 - **观察点**：每段表面光泽、悬垂角（段间台阶侧面）、拉丝与塌角。
   选**表面最干净且台阶悬垂不发毛**的最高段为日常打印温度。
 - **对照预设**：`GET /studio/presets?category=filament` 查看当前档案的
-  `nozzle_temperature` 落在哪一段——若落在发毛段，手动下调 5°C 重打本塔
-  上半段复验（T4-6 预设回写属预留项，暂不自动改档）。
+  `nozzle_temperature` 落在哪一段——若落在发毛段，下调 5°C 重打本塔
+  上半段复验；结论可在设置页「Bambu Studio 预设 → 校准结果写回」写入
+  对应耗材预设（T7-4，写前强制备份，可回滚）。
 
 ### flow-test —— 流量校准件（单墙方块阵列）
 
@@ -59,7 +60,8 @@ Sculta CLI，在临时目录生成 STL 并直接返回下载，不覆盖 `fronte
   **90% / 95% / 100% / 105% / 110%**（按对象逐个设置流量系数）。
 - **观察点**：卡尺量各方块壁厚，等于 0.45mm 的流量即校准值；壁厚过厚
   （>0.47）往左取，过薄（<0.43）往右取。
-- **对照预设**：校准值 ÷ 100 写回档案 `flow_ratio`（预留项，手动改）。
+- **对照预设**：校准值 ÷ 100 对应档案 `filament_flow_ratio`，可在设置页
+  「Bambu Studio 预设 → 校准结果写回」填写并写回（T7-4）。
 
 ### pa-tower —— PA 回抽测试件（分段柱拉丝）
 
@@ -145,10 +147,18 @@ Sculta CLI，在临时目录生成 STL 并直接返回下载，不覆盖 `fronte
   并发上限 2、STL 上限 5MB，均可通过环境变量配置；
 - 静态预生成件仍可直接下载，容器默认无 Sculta CLI 时接口如实返回不可用提示。
 
-## 与 T4-6 studio_sync 的联动说明（预留）
+## 与 Studio 预设校准写回的联动说明（T7-4）
 
-校准结论（流量校准值、PA 值、温度段）目前**不自动回写** studio 预设
-（T4-6 的 backup/restore 两阶段与预设读取已具备，但回写属后续任务）。
-对照方法：`GET /studio/presets?category=filament` 读取当前档案的
-`nozzle_temperature` / `flow_ratio` / `pressure_advance` 等字段，
-与本手册「对照预设」条目逐项核对后手动修改档案。
+校准结论（温度段、流量校准值、PA 值）可通过设置页「Bambu Studio 预设 →
+校准结果写回」写入对应耗材预设：
+
+- API：`POST /studio/calibrations/write`（两阶段确认，action=`studio_calibration_write`）、
+  `GET /studio/calibrations`（历史记录）、
+  `POST /studio/calibrations/{id}/rollback`（按记录回滚，action=`studio_calibration_rollback`）；
+- 白名单字段：`nozzle_temperature`、`nozzle_temperature_initial_layer`、
+  `nozzle_temperature_range_low`、`nozzle_temperature_range_high`、
+  `filament_flow_ratio`、`pressure_advance`；越界 / 非数字 / 未知字段一律 422；
+- 写前强制备份到 `data/studio_backups/`，写后登记应用侧 mtime 基线；记录
+  前后值、备份文件名与备注，回滚前自动快照；同预设并发写入 409；
+- 兼容 Studio 2.x 的字符串数组参数形态（保留多元素数组长度）；Studio 中
+  重新加载预设后才会生效，真实重载仍标 🧪。

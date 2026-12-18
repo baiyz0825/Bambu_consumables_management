@@ -5,17 +5,28 @@ import { toast } from "sonner";
 
 import { describeControlError, pickConfirmRequest } from "../../lib/printer-control-api";
 import {
+  CALIBRATION_TYPES,
   STUDIO_CATEGORIES,
   backupPreset,
+  calibrationTypeLabel,
+  extractCalibrationValue,
+  fieldsForCalibrationType,
+  formatCalibrationTime,
+  formatCalibrationValue,
   formatPresetMtime,
   formatPresetSize,
   getChanged,
   getPresetContent,
   getStudioStatus,
   listBackups,
+  listCalibrations,
   listPresets,
   previewKeys,
   restorePreset,
+  rollbackCalibration,
+  summarizeCalibrationChanges,
+  validateCalibrationInputs,
+  writeCalibration,
   translateWouldLabels
 } from "../../lib/studio-api";
 import { Button } from "../ui/button";
@@ -34,6 +45,8 @@ import {
   DialogHeader,
   DialogTitle
 } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { NativeSelect } from "../ui/native-select";
 
 /**
  * 设置页「Bambu Studio 预设」卡片（T4-6）：
@@ -47,7 +60,9 @@ import {
  * - 冲突提示（T4-6b）：预览打开时每 10s 轮询 `GET /studio/presets/changed`，
  *   Studio 手动保存（外部修改）时 toast 提示并刷新预览。
  *
- * 本组件不直接编辑预设正文；校准数据回写由 T5-3 提供（写入前必须备份）。
+ * - 校准结果写回（T7-4）：耗材预设展开后提供白名单字段表单（温度 / 流量 /
+ *   PA / 组合）、两阶段确认弹窗、写前强制备份、历史记录与回滚；只提交用户
+ *   填写的字段，写回后自动刷新预览 / 备份 / 记录。
  */
 
 const CHANGED_POLL_MS = 10000;
@@ -110,6 +125,14 @@ export default function StudioPresetsCard() {
   const [backups, setBackups] = useState([]); // 选中预设的可用备份
   const [busyKey, setBusyKey] = useState(null);
   const [error, setError] = useState(null);
+  // T7-4 校准写回表单 / 记录 / 确认状态
+  const [calType, setCalType] = useState("temperature");
+  const [calInputs, setCalInputs] = useState({});
+  const [calNote, setCalNote] = useState("");
+  const [calErrors, setCalErrors] = useState({});
+  const [calibrations, setCalibrations] = useState([]);
+  const [calBusy, setCalBusy] = useState(false);
+  const [calConfirm, setCalConfirm] = useState(null);
 
   // 轮询需要的「上次看到的 mtime」与选中项，避免闭包过期
   const selectedRef = useRef(null);
@@ -154,6 +177,19 @@ export default function StudioPresetsCard() {
     }
   }
 
+  const loadCalibrations = useCallback(async (cat, name) => {
+    if (cat !== "filament" || !name) {
+      setCalibrations([]);
+      return;
+    }
+    try {
+      const data = await listCalibrations(cat, name);
+      setCalibrations(Array.isArray(data?.calibrations) ? data.calibrations : []);
+    } catch {
+      setCalibrations([]); // 历史加载失败不阻断预览
+    }
+  }, []);
+
   const openPreset = useCallback(
     async (item) => {
       setBusyKey(`open:${item.name}`);
@@ -161,7 +197,11 @@ export default function StudioPresetsCard() {
         const data = await getPresetContent(category, item.name);
         setSelected({ name: data.name, data: data.data, mtime: data.mtime });
         sinceRef.current = data.mtime;
+        setCalInputs({});
+        setCalErrors({});
+        setCalNote("");
         loadBackups(category, data.name);
+        loadCalibrations(category, data.name);
       } catch (err) {
         const info = describeControlError(err);
         toast.error(info.message, { description: info.title });
@@ -169,7 +209,7 @@ export default function StudioPresetsCard() {
         setBusyKey(null);
       }
     },
-    [category]
+    [category, loadCalibrations]
   );
 
   /** 选中预设的预览 / 备份列表刷新（恢复成功后回调复用）。 */
@@ -210,6 +250,111 @@ export default function StudioPresetsCard() {
     }
   }
 
+  function updateCalInput(key, value) {
+    setCalInputs((previous) => ({ ...previous, [key]: value }));
+    setCalErrors((previous) => {
+      if (!previous[key] && !previous._form) return previous;
+      const next = { ...previous };
+      delete next[key];
+      delete next._form;
+      return next;
+    });
+  }
+
+  async function submitCalibration(event) {
+    event.preventDefault();
+    if (!selected || category !== "filament" || calBusy) return;
+    const fields = fieldsForCalibrationType(calType);
+    const { values, errors } = validateCalibrationInputs(calInputs, fields);
+    setCalErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    const payload = {
+      category,
+      name: selected.name,
+      calibrationType: calType,
+      values,
+      note: calNote.trim() || undefined,
+      expectedMtime: selected.mtime
+    };
+    setCalBusy(true);
+    try {
+      const res = await writeCalibration(payload);
+      const info = pickConfirmRequest(res);
+      if (info) {
+        setCalConfirm({
+          kind: "write",
+          token: info.token,
+          title: "写回校准结果",
+          impact: info.impact,
+          hint: info.hint,
+          details: translateWouldLabels(info.details),
+          payload
+        });
+      }
+    } catch (err) {
+      const info = describeControlError(err);
+      toast.error(info.message, { description: info.title });
+    } finally {
+      setCalBusy(false);
+    }
+  }
+
+  async function startRollback(record) {
+    if (calBusy) return;
+    setCalBusy(true);
+    try {
+      const res = await rollbackCalibration(record.id);
+      const info = pickConfirmRequest(res);
+      if (info) {
+        setCalConfirm({
+          kind: "rollback",
+          calibrationId: record.id,
+          presetName: record.preset_name,
+          token: info.token,
+          title: "回滚校准记录",
+          impact: info.impact,
+          hint: info.hint,
+          details: translateWouldLabels(info.details)
+        });
+      }
+    } catch (err) {
+      const info = describeControlError(err);
+      toast.error(info.message, { description: info.title });
+    } finally {
+      setCalBusy(false);
+    }
+  }
+
+  async function executeCalConfirm() {
+    if (!calConfirm || calBusy) return;
+    const current = calConfirm;
+    setCalConfirm(null);
+    setCalBusy(true);
+    try {
+      if (current.kind === "write") {
+        const res = await writeCalibration({ ...current.payload, confirmToken: current.token });
+        toast.success(`校准结果已写回「${res.name || current.payload.name}」`, {
+          description: res.backup_file ? `写前备份：${res.backup_file}` : undefined
+        });
+        setCalInputs({});
+        setCalNote("");
+        setCalErrors({});
+      } else if (current.kind === "rollback") {
+        const res = await rollbackCalibration(current.calibrationId, current.token);
+        toast.success(`已回滚「${res.name || current.presetName || ""}」的校准记录`, {
+          description: res.snapshot ? `回滚前快照：${res.snapshot}` : undefined
+        });
+      }
+      refreshSelected();
+    } catch (err) {
+      const info = describeControlError(err);
+      toast.error(info.message, { description: info.title });
+    } finally {
+      setCalBusy(false);
+    }
+  }
+
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
@@ -218,6 +363,11 @@ export default function StudioPresetsCard() {
     loadPresets(category);
     setSelected(null);
     setBackups([]);
+    setCalibrations([]);
+    setCalInputs({});
+    setCalErrors({});
+    setCalNote("");
+    setCalConfirm(null);
   }, [category, loadPresets]);
 
   // T4-6b 冲突轮询：仅在预览打开时进行
@@ -348,6 +498,149 @@ export default function StudioPresetsCard() {
                           )}
                         </div>
                       ) : null}
+
+                      {isOpen && selected && category === "filament" ? (
+                        <div className="mt-3 space-y-3 rounded-lg border bg-black/[0.02] p-3 dark:bg-white/[0.04]">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              校准结果写回
+                            </p>
+                            <NativeSelect
+                              aria-label="校准类型"
+                              className="h-8 w-28 text-xs"
+                              value={calType}
+                              onChange={(event) => {
+                                setCalType(event.target.value);
+                                setCalInputs({});
+                                setCalErrors({});
+                              }}
+                              disabled={calBusy}
+                            >
+                              {CALIBRATION_TYPES.map((item) => (
+                                <option key={item.key} value={item.key}>
+                                  {item.label}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </div>
+
+                          <form className="space-y-2" onSubmit={submitCalibration}>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {fieldsForCalibrationType(calType).map((field) => {
+                                const current = extractCalibrationValue(selected.data, field.key);
+                                const fieldError = calErrors[field.key];
+                                return (
+                                  <label key={field.key} className="block space-y-1 text-xs">
+                                    <span className="flex items-center justify-between gap-2">
+                                      <span className="font-medium">{field.label}</span>
+                                      <span className="text-muted-foreground">
+                                        {field.min}–{field.max}
+                                        {field.unit ? ` ${field.unit}` : ""}
+                                      </span>
+                                    </span>
+                                    <Input
+                                      type="number"
+                                      inputMode="decimal"
+                                      step={field.step}
+                                      min={field.min}
+                                      max={field.max}
+                                      className={fieldError ? "h-9 border border-red-400" : "h-9"}
+                                      placeholder={
+                                        current === null
+                                          ? "留空表示不改"
+                                          : `当前 ${formatCalibrationValue(current, field)}`
+                                      }
+                                      value={calInputs[field.key] ?? ""}
+                                      onChange={(event) => updateCalInput(field.key, event.target.value)}
+                                      disabled={calBusy}
+                                    />
+                                    {fieldError ? (
+                                      <span className="block text-red-500">{fieldError}</span>
+                                    ) : null}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <label className="block space-y-1 text-xs">
+                              <span className="font-medium">备注（可选）</span>
+                              <Input
+                                className="h-9"
+                                maxLength={500}
+                                placeholder="如：温度塔第 4 段（215°C）最干净"
+                                value={calNote}
+                                onChange={(event) => setCalNote(event.target.value)}
+                                disabled={calBusy}
+                              />
+                            </label>
+                            {calErrors._form ? (
+                              <p className="text-xs text-red-500">{calErrors._form}</p>
+                            ) : null}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[11px] text-muted-foreground">
+                                只写白名单字段；提交后两阶段确认，写前强制备份。
+                              </p>
+                              <Button type="submit" size="sm" disabled={calBusy}>
+                                {calBusy ? "处理中…" : "写入预设"}
+                              </Button>
+                            </div>
+                          </form>
+
+                          <div className="border-t border-black/[0.06] pt-2 dark:border-white/10">
+                            <p className="mb-1 text-xs font-semibold">
+                              校准记录（{calibrations.length}）
+                            </p>
+                            {calibrations.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">暂无校准写回记录。</p>
+                            ) : (
+                              <ul className="space-y-2">
+                                {calibrations.map((record) => (
+                                  <li
+                                    key={record.id}
+                                    className="rounded-lg border bg-background/60 p-2 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="font-medium">
+                                        {calibrationTypeLabel(record.calibration_type)} ·{" "}
+                                        {formatCalibrationTime(record.created_at)}
+                                      </span>
+                                      {record.rolled_back ? (
+                                        <span className="text-muted-foreground">
+                                          已回滚（{formatCalibrationTime(record.rolled_back_at)}）
+                                        </span>
+                                      ) : (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 px-2 text-xs"
+                                          disabled={calBusy}
+                                          onClick={() => startRollback(record)}
+                                        >
+                                          回滚
+                                        </Button>
+                                      )}
+                                    </div>
+                                    <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                                      {summarizeCalibrationChanges(record).map((change) => (
+                                        <li key={change.key}>
+                                          {change.label}：{change.text}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                    <p
+                                      className="mt-1 truncate text-[11px] text-muted-foreground"
+                                      title={record.backup_file}
+                                    >
+                                      写前备份：{record.backup_file}
+                                      {record.note ? ` · 备注：${record.note}` : ""}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
                     </li>
                   );
                 })}
@@ -388,6 +681,51 @@ export default function StudioPresetsCard() {
               </Button>
               <Button variant="destructive" onClick={restore.confirmExecute} disabled={restore.busy}>
                 {restore.busy ? "恢复中…" : "确认恢复"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {calConfirm ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !calBusy) setCalConfirm(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{calConfirm.title}</DialogTitle>
+              <DialogDescription>
+                {calConfirm.impact}
+                {calConfirm.hint ? `（${calConfirm.hint}）` : ""}
+              </DialogDescription>
+            </DialogHeader>
+            {calConfirm.details?.length ? (
+              <ul className="space-y-1 rounded-lg border bg-black/[0.02] p-3 text-xs dark:bg-white/[0.04]">
+                {calConfirm.details.map(([label, value]) => (
+                  <li key={label} className="flex justify-between gap-3">
+                    <span className="shrink-0 text-muted-foreground">{label}</span>
+                    <span className="break-all text-right font-medium">{value}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => setCalConfirm(null)}
+                disabled={calBusy}
+              >
+                取消
+              </Button>
+              <Button
+                variant={calConfirm.kind === "rollback" ? "destructive" : "default"}
+                onClick={executeCalConfirm}
+                disabled={calBusy}
+              >
+                {calBusy ? "执行中…" : calConfirm.kind === "rollback" ? "确认回滚" : "确认写回"}
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -33,10 +33,11 @@
    ``data/studio_backups/``（``STUDIO_BACKUP_DIR`` 可覆盖），**不污染
    Studio 目录**；保留最近 ``STUDIO_BACKUP_KEEP``（默认 5）份，超出删最旧；
    恢复前自动再做一份「恢复前快照」（走同一轮转机制，随时可再回滚）。
-6. **T5-3 预留（校准数据回写）**：本模块**不做自动回写**预设正文；
-   T5-3 提供「校准数据写入预设」策略时，必须先走 :func:`backup_preset`
-   再写入，写入后调用 :func:`record_app_write` 登记，让外部改动检测
-   口径保持一致。backup / restore 响应里的 ``note`` 字段即此提示。
+6. **校准数据回写（T7-4）**：本模块负责预设 JSON 的读取 / 备份 / 恢复；
+   校准字段校验、白名单写回与并发锁在 ``app.services.studio_calibration``，
+   写回前强制调用 :func:`backup_preset`，写后调用 :func:`record_app_write`
+   登记基线，保证外部改动检测口径一致。backup / restore 响应里的
+   ``note`` 字段给出写回入口提示。
 
 日志只记录路径与文件名，不打印预设正文内容（避免噪音，也便于脱敏）。
 """
@@ -83,8 +84,8 @@ CONFIG_NOT_FOUND_MESSAGE = (
     "未找到 Bambu Studio 配置目录，请安装 Bambu Studio 或在 BAMBU_STUDIO_CONFIG_DIR 配置路径"
 )
 
-#: backup / restore 响应附带的 T5-3 预留说明
-_T53_NOTE = "校准数据写入预设由 T5-3 提供；届时写入前必须先备份，写入后需登记应用侧时间点。"
+#: backup / restore 响应附带的校准写回入口提示（T7-4 已实现）
+_T53_NOTE = "校准结果写回使用 /studio/calibrations/write（写前强制备份，写后登记应用侧基线，可在校准记录中回滚）。"
 
 
 class StudioSyncError(Exception):
@@ -209,6 +210,11 @@ def _validate_name(name: str) -> str:
     return text
 
 
+def validate_preset_name(name: str) -> str:
+    """公开的预设名清洗 / 校验入口（不访问文件系统）。"""
+    return _validate_name(name)
+
+
 def _validate_backup_file(backup: str) -> str:
     """备份文件名清洗与安全校验（只接受备份目录内的纯文件名）。"""
     text = (backup or "").strip()
@@ -269,14 +275,25 @@ def list_presets(
     return items
 
 
-def _preset_path(category: str, name: str, *, config_dir: Path | None = None) -> tuple[Path, Path]:
-    """类别 + 预设名 → (预设 JSON 路径, 类别目录)；不存在抛 ``preset_not_found``。"""
+def preset_target_path(
+    category: str, name: str, *, config_dir: Path | None = None
+) -> Path:
+    """类别 + 预设名 → 预设 JSON 路径（只做名称 / 类别校验，不要求文件存在）。
+
+    供写回与「恢复已丢失预设」场景解析目标路径；需要确认文件存在时用
+    :func:`_preset_path` 或调用方自行 ``is_file()``。
+    """
     clean = _validate_name(name)
     folder = category_dir(category, config_dir=config_dir)
-    path = folder / f"{clean}.json"
+    return folder / f"{clean}.json"
+
+
+def _preset_path(category: str, name: str, *, config_dir: Path | None = None) -> tuple[Path, Path]:
+    """类别 + 预设名 → (预设 JSON 路径, 类别目录)；不存在抛 ``preset_not_found``。"""
+    path = preset_target_path(category, name, config_dir=config_dir)
     if not path.is_file():
-        raise StudioSyncError("preset_not_found", f"预设不存在：{category}/{clean}")
-    return path, folder
+        raise StudioSyncError("preset_not_found", f"预设不存在：{category}/{path.stem}")
+    return path, path.parent
 
 
 def read_preset(
@@ -578,13 +595,11 @@ def restore_preset(
             "backup_not_found", f"备份不存在：{backup_name}（备份目录：{root}）"
         )
 
+    target = preset_target_path(category, name, config_dir=config_dir)
+
     # 恢复前快照：预设本体存在才做（恢复「丢失的预设」无需快照）
     snapshot = None
-    try:
-        _preset_path(category, name, config_dir=config_dir)
-    except StudioSyncError:
-        snapshot = None
-    else:
+    if target.is_file():
         try:
             snapshot = backup_preset(category, name, config_dir=config_dir, keep=keep)
         except StudioSyncError as exc:
@@ -592,8 +607,8 @@ def restore_preset(
             # 让用户先解决备份目录问题（磁盘满等），避免不可回滚的覆盖。
             raise StudioSyncError("io_failed", f"恢复前快照失败，已中止恢复：{exc.message}") from exc
 
-    target, _ = _preset_path(category, name, config_dir=config_dir)
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
         # copyfile：预设 mtime 取「恢复时刻」（外部改动检测基线从现在算起）
         shutil.copyfile(source, target)
     except OSError as exc:

@@ -45,6 +45,15 @@
 - `/production/parts` 增加自定义参数表单与下载；新增 `npm run check:parts` 以真实 Sculta 对默认/全最小/全最大 21 组参数做几何校验
 - 运行边界：本机开发自动使用 `tools/sculta/node_modules/.bin/sculta`，容器默认未内置 CLI 时保留静态下载或通过 `SCULTA_CLI` 提供外部工具；真机打印仍待验证 🧪
 
+### 新增：Studio 校准结果写回闭环（T7-4）
+
+- 新增 `studio_calibrations` 表（Alembic `0013_studio_calibrations`）：记录类别/预设、校准类型、写回前后值、强制备份文件、备注、回滚时间与回滚前快照
+- 新增 `GET /studio/calibrations`、`POST /studio/calibrations/write`、`POST /studio/calibrations/{id}/rollback`：写回与回滚均走两阶段确认码，绑定预设/类型/数值/备注/`expected_mtime`（回滚绑定记录 ID）；执行失败不烧码，成功后才消费
+- 写回仅允许 6 个白名单字段（喷嘴/首层温度、温度上下限、`filament_flow_ratio`、`pressure_advance`），严格校验有限数值/范围/整数；兼容 Studio 2.x 字符串数组与标量形态，保留数组长度与无关字段；写前强制备份、临时文件 + fsync + `os.replace` 原子替换、同预设并发锁（409）、外部改动 `expected_mtime` 乐观校验（409）、写后登记应用侧 mtime 基线
+- 回滚按记录恢复写前备份，恢复前自动快照并把当前状态留作下一次可恢复备份；同时修复 `restore_preset` 无法恢复已删除预设的问题
+- 设置页「Bambu Studio 预设」在耗材预设展开区提供校准表单（类型切换 / 当前值占位 / 逐字段校验 / 备注）、两阶段确认弹窗、历史记录与回滚；校准件页与 `parts-README.md` 更新为可写回 `filament_flow_ratio` 等真实字段
+- 单元测试：新增后端 46 例 + 前端 13 例，覆盖校验、形态兼容、损坏 JSON、备份失败、原子写失败、并发锁、mtime 冲突、外部改动检测、确认码过期/重放/不匹配与回滚；Studio 实机重载保留 🧪
+
 ### 新增：HMS 故障诊断与采集字段扩充
 
 - collector 标准化字段 11 → 41（温度/层/风扇/灯/速度/故障/换料三要素）；`HmsError`/`HmsCleared` 事件优先于状态机

@@ -141,7 +141,7 @@ export default function PartsPage() {
                     <p className="mt-auto border-t border-black/[0.06] pt-2 text-xs text-muted-foreground dark:border-white/10">
                       对照档案：{part.presetHint}（
                       <code className="rounded bg-muted px-1 py-0.5">GET /studio/presets?category=filament</code>
-                      ，T4-6 预设回写为预留项）
+                      ，可在设置页「Bambu Studio 预设」写回并回滚）
                     </p>
                   ) : null}
                 </CardContent>

@@ -53,7 +53,7 @@ export const PARTS_CATALOG = [
     observations: [
       "壁厚 = 0.45mm 的流量即校准值（过厚左移、过薄右移）"
     ],
-    presetHint: "校准值 ÷ 100 对照档案 flow_ratio"
+    presetHint: "校准值 ÷ 100 对照档案 filament_flow_ratio"
   },
   {
     id: "pa-tower",
