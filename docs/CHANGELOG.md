@@ -70,6 +70,13 @@
 - 克隆场景和材质避免污染 `useGLTF` 缓存，卸载仅释放克隆材质；HEAD 探测失败、文件缺失或 glTF 加载异常时回退参数化 `AmsLiteModel`，P1 / X1 保持标准 `AmsUnitModel`
 - 新增 `frontend/tests/ams-lite-glb.test.js` 11 例（GLB 契约/槽位尺寸顺序、精确节点解析、机型策略与回退、`ModelBoundary`、余量/换料/故障/缩放）并扩充 `twin-interaction.test.js`；frontend 全量 **198 passed（17 文件）**、`next build` 成功。真机浏览器 3D 拾取与实机外观保留 🧪
 
+### 文档：任务记录、截图与最终回归（T7-7 / T7-8）
+
+- 同步 `docs/当前进度与已实现功能.md`、`docs/功能说明.md`、`docs/架构.md`、`docs/界面.md`、任务台账、`frontend/README.md`、`frontend/public/models/README.md` 与 `tools/sculta/README.md`
+- 使用隔离演示数据生成并提交 5 张界面截图（`production.png`、`production-merge.png`、`production-gcodes.png`、`production-parts.png`、`printer-detail.png`）；未接触真实数据库或打印机
+- 最终门禁：backend **670 passed**、collector **54 passed**、frontend Vitest **198 passed（17 文件）**、`next build` 成功（21 页面）；Sculta `npm run check`（含 21 组参数化校验）与 `npm run diagnose`（13 脚本 / 33 零件 / 水密 33 / 0 错误 / 0 警告）均通过；`git diff --check` 无差异
+- 本地任务 T0~T7 收口并 push 到 `origin/feat/digital-twin-v2`；T6-1 实机联调保持 ⏸，真机/Studio 重载/真实 3D 拾取/GitHub Actions 实际运行等外部验证保留 🧪；外层 `3d-printer-cut` 仓库未修改
+
 ### 新增：HMS 故障诊断与采集字段扩充
 
 - collector 标准化字段 11 → 41（温度/层/风扇/灯/速度/故障/换料三要素）；`HmsError`/`HmsCleared` 事件优先于状态机
