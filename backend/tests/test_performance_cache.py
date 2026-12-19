@@ -212,9 +212,9 @@ class TestEnvParsing:
 
 def test_gzip_middleware_registered() -> None:
     """响应体压缩必须挂在应用上（T3-7a）。"""
-    from fastapi.middleware.gzip import GZipMiddleware
+    from app.core.gzip import SSESafeGZipMiddleware
 
-    assert any(m.cls is GZipMiddleware for m in app.user_middleware)
+    assert any(m.cls is SSESafeGZipMiddleware for m in app.user_middleware)
 
 
 # --------------------------------------------------------------------------- layers 端点

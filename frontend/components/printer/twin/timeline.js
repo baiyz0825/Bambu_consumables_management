@@ -101,9 +101,11 @@ export function resolvePlateChange(layerIndex, currentLayer) {
     };
   }
 
-  // v2 换盘标记缺失时回退 layer_meta 的 is_plate_change（只报激活，报不了盘号变化）
+  // v2 换盘标记缺失时回退 layer_meta 的 is_plate_change（只报激活，报不了盘号变化）。
+  // 注意后端把「首盘开始」也标成 is_plate_change=true（layer_meta[0]），
+  // 第 1 层不是换盘，必须排除，否则单盘任务首层会误报「换盘中」。
   const meta = Array.isArray(layerIndex.layer_meta) ? layerIndex.layer_meta[layer - 1] : null;
-  if (meta?.is_plate_change) {
+  if (layer > 1 && meta?.is_plate_change) {
     return { active: true, fromPlate: null, toPlate: null, layer };
   }
   return { active: false, fromPlate: null, toPlate: null, layer };

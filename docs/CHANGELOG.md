@@ -7,6 +7,15 @@
 
 ## [未发布]
 
+### 修复：数字孪生轨道渲染与 SSE 流式推送（T7-9 / T7-10）
+
+- **A1 GLB 锚点生效**：`a1.glb` 的 `NAUO1..NAUO8` 占位节点名按同文件 mesh 名规范化为 `Bambulab_A1_*`，新增 `backend/scripts/normalize_twin_glb.py`（保留层级、矩阵与 BIN 块，可 dry-run/幂等执行）及对应单测；此前龙门、喷头、热床、屏幕锚点全部为空的问题修复
+- **轨道与热床校准**：修正 GLB 根节点约 1002 倍缩放导致的位移放大，所有毫米运动先除以 `rootScale` 再写回子节点；床面锚点优先独立 `buildplate`，实测 A1 床面 `x≈-10.52 / y≈84.00 / z≈97.68`，喷头基准 `centerX≈-9.75 / tipY≈158.09`
+- **真实打印件渲染**：真实 3MF 几何贴合 GLB 床板位置，裁剪高度从实际床面基准起算，并复用 `printBedY` 与热床同步前后移动；龙门/喷头随层高升降、喷头沿横梁走 X
+- **首层换盘误报修复**：`layer_meta[0].is_plate_change=true` 是首盘开始标记，回退判断排除第 1 层，单盘任务不再误显示“换盘中”或把喷头移向 AMS 侧
+- **SSE 不被 gzip 缓冲**：新增 `SSESafeGZipMiddleware`，`text/event-stream` 与已有 `Content-Encoding` 响应逐帧直通，普通大 JSON 继续 gzip；隔离浏览器实测写库到 SSE 推送约 150–300ms，不再依赖 15 秒轮询兜底
+- **验证**：backend **687 passed**（含 GLB 规范化 9 项、SSE gzip 2 项）、collector **60 passed**、frontend Vitest **205 passed（18 文件）**、`next build` 成功；隔离 SQLite 浏览器的运行帧与 Layer 1→50 截图差分确认喷头/横梁/热床及打印件运动，WebGL 2 无上下文丢失、无页面异常。按用户要求，真机打印与其他机型外观验收保留 🧪
+
 ### 修复：A1 真机联调（空闲态）
 
 - **摄像头协议校准**：`services/camera.py` 去掉未验证的 HTTP 文本认证模板，改为 A1/P1 私有 80 字节二进制认证包（`<IIII` `(0x40,0x3000,0,0)` + 32B 用户名 + 32B 访问码）和 16 字节帧头 + `size` 字节 JPEG 的帧解析；自签 TLS 模式启用 `DEFAULT:@SECLEVEL=1` 兼容老套件。真机 `/camera/frame` 返回有效 JPEG，连续 3 次短连接取帧和 `/camera/stream` multipart 均通过；`test_camera.py` 覆盖认证包布局、帧头/帧体校验与流式消费

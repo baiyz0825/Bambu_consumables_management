@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.routers import artifact_geometry, brand_prices, camera, cloud, color_mappings, controls, hms, jobs, job_layers, mappings, material_ledger, plate_merger, printer_files, printers, realtime, reports, sculta_parts, spools, stocks, studio, trays
+from app.core.gzip import SSESafeGZipMiddleware
 from app.db.session import async_session_factory, init_db
 from app.schemas.common import Health
 from app.services.event_processor import EventProcessor
@@ -40,8 +40,9 @@ app.add_middleware(
 
 # 响体 gzip（T3-7a）：层索引 10k 层约 500KB、几何可到数 MB，gzip 后通常
 # <100KB / 收敛一个量级；1KB 以下不压（CPU 不划算），压缩级别 6 兼顾
-# CPU 与体积。仅对带 Accept-Encoding: gzip 的客户端生效。
-app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
+# CPU 与体积。仅对带 Accept-Encoding: gzip 的客户端生效；SSE
+# （text/event-stream）必须逐帧直通，不能被 gzip 缓冲。
+app.add_middleware(SSESafeGZipMiddleware, minimum_size=1024, compresslevel=6)
 
 app.include_router(printers.router)
 app.include_router(printer_files.router)

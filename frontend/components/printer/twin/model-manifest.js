@@ -73,7 +73,8 @@ export function collectAnchorParts(root) {
 
   const visit = (node, depth) => {
     if (!node || depth > 2) return;
-    const key = classifyAnchorName(node.name || "");
+    const name = [node.name, node.userData?.name].filter(Boolean).join(" ");
+    const key = classifyAnchorName(name);
     if (key) {
       buckets[key].push(node);
       return;

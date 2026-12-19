@@ -34,6 +34,16 @@ frontend/components/printer/twin/model-manifest.js
 该文件缺失或加载失败时回退 `ams-lite-model.js` 参数化几何；P1 / X1 保持
 标准 AMS 参数化外观 `ams-unit-model.js`。
 
+`a1.glb` 的 CAD 占位节点名（`NAUO1..NAUO8`）已用
+`backend/scripts/normalize_twin_glb.py` 按同文件 `meshes[].name` 规范化为
+`Bambulab_A1_*`，使 toolhead / gantry / bed / screen 锚点可被识别；脚本只改写
+GLB JSON 节点名，保留层级、矩阵与 BIN 块。重新转换资产后可执行：
+
+```bash
+python3 backend/scripts/normalize_twin_glb.py frontend/public/models/a1.glb --dry-run
+python3 backend/scripts/normalize_twin_glb.py frontend/public/models/a1.glb
+```
+
 若后续拿到比例正确的 AMS Lite 官方 CAD，可用
 `backend/scripts/merge_ams_model.py` 合并进整机（自动处理米/毫米单位换算、
 节点变换保留），再按 `model-manifest.js` 的 AMS 配件策略切换加载来源。
@@ -98,6 +108,10 @@ AMS Lite Sculta GLB 额外使用精确节点名 `coil_0..coil_3` 映射四个槽
 ## 单位与朝向
 
 - 加载器按条目 `printerHeightMM` 自动缩放，底部对齐床面，水平居中
+- GLB 根节点缩放后（A1 约 1002 倍），修改子节点位移前必须把场景毫米值除以
+  `rootScale` 换算为本地单位；该换算集中在 `twin/glb-layout.js`
+- A1 床面锚点优先使用独立 `buildplate` 节点（而非整组热床/拖板包围盒），真实
+  打印件按其床面位置与裁剪基准放置，并复用 `printBedY` 随热床同步移动
 - 不必手动调比例
 - 朝向：假设 Z 轴向下为床面、Y 轴向上（Three.js 惯例）；若模型躺倒，需在 Blender 里先转正
 

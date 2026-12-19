@@ -23,7 +23,7 @@
  *   确认流程（与设备控制面板同一套确认弹窗与确认码语义，T3-6c）。
  */
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 
@@ -187,6 +187,16 @@ export function TwinView({
   const geometryPending = !geometryReady && Boolean(artifactId);
 
   const [mode, setMode] = useState("checking");
+  const [reportedBedAnchor, setReportedBedAnchor] = useState(null);
+  const reportBedAnchor = useCallback(
+    (anchor) => {
+      if (!anchor) return;
+      setReportedBedAnchor({ path: entry.glbPath, ...anchor });
+    },
+    [entry.glbPath]
+  );
+  const glbBedAnchor =
+    reportedBedAnchor?.path === entry.glbPath ? reportedBedAnchor : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -410,6 +420,7 @@ export function TwinView({
                   plateChangeActive={plateChangeActive}
                   selectedAnchor={pick?.anchor ?? null}
                   modelEntry={entry}
+                  onBedAnchor={reportBedAnchor}
                 />
               </Suspense>
             </ModelBoundary>
@@ -466,12 +477,14 @@ export function TwinView({
           ) : null}
         </group>
 
-        {geometryReady ? (
+        {geometryReady && mode !== "checking" && (!usingGlb || glbBedAnchor) ? (
           <PrintedObject
             geometry={geometry}
             layerIndex={layerIndex}
             state={state}
             modelGeometry={modelGeometry}
+            bedAnchor={usingGlb ? glbBedAnchor : null}
+            plateChangeActive={plateChangeActive}
           />
         ) : null}
 

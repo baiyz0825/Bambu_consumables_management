@@ -289,6 +289,14 @@ export function printPose(tw, layerIndex, timeS, options = {}) {
   };
 }
 
+/**
+ * 当前热床前后位移（mm），与 `printPose(...).bedY` 保持同一口径。
+ * 直接复用 `printPose`，避免热床与真实打印件各自维护扫描相位导致漂移。
+ */
+export function printBedY(tw, layerIndex, timeS = 0, options = {}) {
+  return printPose(tw, layerIndex, timeS, options).bedY;
+}
+
 /** 余量 → 料卷径向缩放：100% 为 1，0% 为 0.5，未知保持原尺寸。 */
 export function coilRemainScale(remainPct) {
   if (remainPct === null || remainPct === undefined) return 1;

@@ -14,7 +14,7 @@
  *   `model-manifest.js`（与参数化模型共享同一契约）。
  *
  * GLB 特有处理：
- * - **位移**：按锚点识别到的部件做增量位移（有零点，避免中途打开页面瞬移）
+ * - **位移**：按锚点基准把 mm 位移换算成 GLB 本地单位（除以根节点缩放）
  * - **打印件**：GLB 里没有"正在打印的物体"，额外渲染一个随层生长的方块
  * - **故障**：按 HMS 模块号定位锚点红色脉冲（03→龙门/喷头、05→屏幕、
  *   07→AMS、其余→整机）；映射表与解析在 `state-mapping.js`
@@ -23,8 +23,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
-import * as THREE from "three";
 
+import {
+  glbMotionTargets,
+  normalizeGlbRoot,
+  resolveGlbBedAnchor,
+  resolveGlbToolheadAnchor
+} from "./glb-layout";
 import { ANCHOR_KEYS, A1_GEOMETRY, collectAnchorParts } from "./model-manifest";
 import { damp, heatColor, hmsPulse, printPose, resolveHmsAnchors, selectionColor } from "./state-mapping";
 import { prefersReducedMotion } from "./motion";
@@ -51,7 +56,8 @@ export function A1GlbModel({
   hidePart = false,
   plateChangeActive = false,
   selectedAnchor = null,
-  modelEntry = null
+  modelEntry = null,
+  onBedAnchor = null
 }) {
   const G = modelEntry?.geometry ?? A1_GEOMETRY;
   const glbPath = modelEntry?.glbPath ?? "/models/a1.glb";
@@ -79,23 +85,11 @@ export function A1GlbModel({
       });
     });
 
-    const box = new THREE.Box3().setFromObject(clone);
-    const size = new THREE.Vector3();
-    box.getSize(size);
-
-    const scale = size.y > 0 ? G.printerHeightMM / size.y : 1;
-    clone.scale.setScalar(scale);
-
-    const scaled = new THREE.Box3().setFromObject(clone);
-    const center = new THREE.Vector3();
-    scaled.getCenter(center);
-
-    clone.position.x -= center.x;
-    clone.position.z -= center.z;
-    clone.position.y -= scaled.min.y;
+    normalizeGlbRoot(clone, G.printerHeightMM);
 
     return clone;
   }, [scene, G]);
+  const rootScale = Math.abs(root.scale.x) > 1e-9 ? root.scale.x : 1;
 
   // 克隆出来的材质列表（T3-7c）：仅在卸载时释放——scene（含几何与纹理）
   // 是 useGLTF 的全局缓存，绝不能 dispose；克隆材质是每次挂载新建的，
@@ -157,31 +151,16 @@ export function A1GlbModel({
     return out;
   }, [parts]);
 
-  // 热床位置（世界坐标），用于放打印件
-  const bedInfo = useMemo(() => {
-    if (parts.bed.length === 0) {
-      const fallback = G.buildVolume * 0.7;
-      return { x: 0, y: 2, z: 0, w: fallback, d: fallback };
-    }
-    const box = new THREE.Box3();
-    parts.bed.forEach((o) => box.expandByObject(o));
-    const center = new THREE.Vector3();
-    const size = new THREE.Vector3();
-    box.getCenter(center);
-    box.getSize(size);
-    return {
-      x: center.x,
-      y: box.max.y,
-      z: center.z,
-      w: Math.min(G.partFootprint.max, Math.max(G.partFootprint.min, size.x * 0.8)) || G.buildVolume * 0.7,
-      d: Math.min(G.partFootprint.max, Math.max(G.partFootprint.min, size.z * 0.8)) || G.buildVolume * 0.7
-    };
-  }, [parts, G]);
+  // 热床/床板锚点（世界坐标 mm）与喷头默认位置，供打印件和轨道运动共用
+  const bedInfo = useMemo(() => resolveGlbBedAnchor(parts, G), [parts, G]);
+  const toolheadAnchor = useMemo(() => resolveGlbToolheadAnchor(parts), [parts]);
+
+  useEffect(() => {
+    if (onBedAnchor) onBedAnchor(bedInfo);
+  }, [bedInfo, onBedAnchor]);
 
   const partRef = useRef(null);
   const partHRef = useRef(0);
-  const zeroY = useRef(null);
-  const zeroBedY = useRef(null);
   // 上一帧被 HMS 红色脉冲涂过的材质：故障清除后要复位成黑，避免残留红色
   const hmsPaintedRef = useRef(new Set());
 
@@ -197,30 +176,31 @@ export function A1GlbModel({
       geometry: G
     });
 
-    // GLB 部件有建模零位：以首帧目标为零点做增量位移，避免瞬移
-    if (zeroY.current === null) zeroY.current = pose.layerZ;
-    if (zeroBedY.current === null) zeroBedY.current = pose.bedY;
+    // 世界空间 mm → 根节点本地单位；否则会被 rootScale 再放大一次
+    const motion = glbMotionTargets({
+      pose,
+      rootScale,
+      bedAnchor: bedInfo,
+      toolheadAnchor
+    });
 
-    const dy = pose.layerZ - zeroY.current;
-    const dx = pose.toolX;
-    const dBedY = pose.bedY - zeroBedY.current;
-
-    [...parts.gantry, ...parts.toolhead].forEach((obj) => {
+    parts.gantry.forEach((obj) => {
       const base = initial.get(obj);
       if (!base) return;
-      obj.position.y = damp(obj.position.y, base.y + dy, 6, dt);
+      obj.position.y = damp(obj.position.y, base.y + motion.gantryY, 6, dt);
     });
 
     parts.toolhead.forEach((obj) => {
       const base = initial.get(obj);
       if (!base) return;
-      obj.position.x = damp(obj.position.x, base.x + dx, 7, dt);
+      obj.position.x = damp(obj.position.x, base.x + motion.toolheadX, 7, dt);
+      obj.position.y = damp(obj.position.y, base.y + motion.toolheadY, 6, dt);
     });
 
     parts.bed.forEach((obj) => {
       const base = initial.get(obj);
       if (!base) return;
-      obj.position.z = damp(obj.position.z, base.z + dBedY, 5, dt);
+      obj.position.z = damp(obj.position.z, base.z + motion.bedZ, 5, dt);
     });
 
     // 打印件：随层生长，并跟随床移动
@@ -229,8 +209,9 @@ export function A1GlbModel({
       partHRef.current = h;
       const scaleY = Math.max(0.001, h / G.partBlockHeight);
       partRef.current.scale.y = scaleY;
+      partRef.current.position.x = bedInfo.x;
       partRef.current.position.y = bedInfo.y + (G.partBlockHeight * scaleY) / 2;
-      partRef.current.position.z = bedInfo.z + dBedY;
+      partRef.current.position.z = damp(partRef.current.position.z, bedInfo.z + pose.bedY, 5, dt);
     }
 
     // —— 温度 → emissive（公共映射 heatColor，GLB 只写 emissive，不动基色）——

@@ -23,8 +23,10 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
+import { printedClipConstant, printedObjectPlacement } from "./glb-layout";
 import { A1_GEOMETRY } from "./model-manifest";
-import { damp, normalizeTrayColor } from "./state-mapping";
+import { prefersReducedMotion } from "./motion";
+import { damp, normalizeTrayColor, printBedY } from "./state-mapping";
 import { useTwinState } from "./use-twin-state";
 
 /** 无耗材颜色时的中性兜底（与 AMS 槽位默认灰一致）。 */
@@ -103,14 +105,23 @@ export function PrintedObject({
   geometry,
   layerIndex = null,
   state = null,
-  modelGeometry = A1_GEOMETRY
+  modelGeometry = A1_GEOMETRY,
+  bedAnchor = null,
+  plateChangeActive = false
 }) {
   const tw = useTwinState(state);
   const gl = useThree((s) => s.gl);
   const clipRef = useRef(new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6));
   const clipTargetRef = useRef(null);
+  const clipBaseRef = useRef(null);
+  const groupRef = useRef(null);
+  const bedZRef = useRef(null);
 
   const resources = useMemo(() => buildResources(geometry), [geometry]);
+  const placement = useMemo(
+    () => printedObjectPlacement(modelGeometry, bedAnchor),
+    [modelGeometry, bedAnchor]
+  );
 
   // 卸载 / 更新时释放 GPU 资源
   useEffect(() => {
@@ -180,21 +191,39 @@ export function PrintedObject({
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    // 首帧直接到位，之后阻尼跟随，避免裁剪面从天而降
-    if (clipTargetRef.current === null) {
+    const t = prefersReducedMotion() ? 0 : performance.now() / 1000;
+    const targetBedZ = printBedY(tw, layerIndex, t, {
+      geometry: modelGeometry,
+      plateChange: plateChangeActive
+    });
+    if (bedZRef.current === null) {
+      bedZRef.current = 0;
+    }
+    bedZRef.current = damp(bedZRef.current, targetBedZ, 5, dt);
+    if (groupRef.current) {
+      groupRef.current.position.set(
+        placement.x,
+        placement.y,
+        placement.z + bedZRef.current
+      );
+    }
+
+    // 首帧、床面基准变化时直接到位，之后阻尼跟随，避免裁剪面从天而降
+    const targetClip = printedClipConstant(placement.clipBaseY, currentZ);
+    if (clipTargetRef.current === null || clipBaseRef.current !== placement.clipBaseY) {
       clipTargetRef.current = currentZ;
-      clipRef.current.constant = currentZ === null ? 1e6 : currentZ;
+      clipBaseRef.current = placement.clipBaseY;
+      clipRef.current.constant = targetClip;
     } else {
       clipTargetRef.current = currentZ;
-      const target = currentZ === null ? 1e6 : currentZ;
-      clipRef.current.constant = damp(clipRef.current.constant, target, 8, dt);
+      clipRef.current.constant = damp(clipRef.current.constant, targetClip, 8, dt);
     }
   });
 
   if (resources.length === 0) return null;
 
   return (
-    <group position={[-modelGeometry.bedCenter, 0, modelGeometry.bedCenter]}>
+    <group ref={groupRef} position={[placement.x, placement.y, placement.z]}>
       <group rotation={[-Math.PI / 2, 0, 0]}>
         {resources.map(({ buffer, material, matrix }, i) => (
           <mesh

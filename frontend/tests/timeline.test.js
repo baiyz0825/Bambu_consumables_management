@@ -103,6 +103,39 @@ describe("resolvePlateChange — 回退 layer_meta", () => {
       layer: 5
     });
   });
+
+  it("后端首盘标记（layer_meta[0] = true）不会被当成换盘", () => {
+    const singlePlate = {
+      count: 3,
+      layers: [[], [], []],
+      plate_changes: [],
+      layer_meta: [
+        { is_plate_change: true },
+        { is_plate_change: false },
+        { is_plate_change: false }
+      ]
+    };
+    expect(resolvePlateChange(singlePlate, 1)).toEqual({
+      active: false,
+      fromPlate: null,
+      toPlate: null,
+      layer: 1
+    });
+    expect(resolvePlateChange(singlePlate, 2)).toMatchObject({ active: false });
+
+    const multiPlate = {
+      count: 3,
+      layers: [[], [], []],
+      plate_changes: [],
+      layer_meta: [
+        { is_plate_change: true },
+        { is_plate_change: false },
+        { is_plate_change: true }
+      ]
+    };
+    expect(resolvePlateChange(multiPlate, 1)).toMatchObject({ active: false });
+    expect(resolvePlateChange(multiPlate, 3)).toMatchObject({ active: true, layer: 3 });
+  });
 });
 
 describe("resolvePlateChange — 无数据 / 非法输入", () => {
