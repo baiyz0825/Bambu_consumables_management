@@ -1,0 +1,18 @@
+{
+  "topic": "device/SERIAL/report",
+  "ts": "2026-12-19T01:34:00.000000+00:00",
+  "payload": {
+    "print": {
+      "command": "push_status",
+      "sequence_id": "10419",
+      "msg": 1,
+      "wifi_signal": "-59dBm",
+      "lights_report": [
+        {
+          "node": "chamber_light",
+          "mode": "on"
+        }
+      ]
+    }
+  }
+}

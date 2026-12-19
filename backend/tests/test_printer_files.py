@@ -330,6 +330,52 @@ class TestHelpers:
 
 
 # ---------------------------------------------------------------------------
+# implicit FTPS：连接后必须保留地址族供被动数据连接使用
+# ---------------------------------------------------------------------------
+
+
+class TestImplicitFTPSConnect:
+    def test_connect_sets_af_for_passive_data_commands(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class RawSocket:
+            family = socket.AF_INET
+
+            def close(self) -> None:
+                pass
+
+        class WrappedSocket:
+            def __init__(self, family: int) -> None:
+                self.family = family
+
+            def makefile(self, *args: Any, **kwargs: Any) -> io.StringIO:
+                return io.StringIO("220 fake\r\n")
+
+            def getpeername(self) -> tuple[str, int]:
+                return ("192.168.1.50", 990)
+
+            def close(self) -> None:
+                pass
+
+        class FakeContext:
+            def wrap_socket(self, sock: RawSocket) -> WrappedSocket:
+                return WrappedSocket(sock.family)
+
+        monkeypatch.setattr(
+            pf.socket, "create_connection", lambda *args, **kwargs: RawSocket()
+        )
+        ftp = pf._ImplicitFTPS(context=FakeContext(), timeout=2.0)  # type: ignore[arg-type]
+        ftp.getresp = lambda: "220 fake"  # type: ignore[method-assign]
+
+        assert ftp.connect("192.168.1.50", 990, timeout=2.0) == "220 fake"
+        assert ftp.af == socket.AF_INET
+        ftp.sendcmd = (  # type: ignore[method-assign]
+            lambda _cmd: "227 Entering Passive Mode (192,168,1,50,4,1)"
+        )
+        assert ftp.makepasv() == ("192.168.1.50", 1025)
+
+
+# ---------------------------------------------------------------------------
 # 服务层（假客户端注入）
 # ---------------------------------------------------------------------------
 
@@ -376,6 +422,58 @@ class TestServiceLayer:
         assert [e["name"] for e in entries] == ["a.gcode"]
         assert entries[0]["size"] == 10
         assert entries[0]["mtime"] is not None
+
+    def test_list_dir_fallback_on_502_uses_full_remote_size_path(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = FakeFTPS()
+        fake.mlsd_error = ftplib.error_perm("502 Command not implemented")
+        fake.listing["cache"] = [
+            ("job.3mf", 5, "20260102030405", "file"),
+            ("job.gcode", 9, "20260102030406", "file"),
+        ]
+        fake.files["job.3mf"] = b"x" * 5
+        fake.files["job.gcode"] = b"x" * 9
+        calls: list[str] = []
+        original_size = fake.size
+        original_mdtm = fake.mdtm
+
+        def recording_size(name: str) -> int:
+            calls.append(name)
+            return original_size(name)
+
+        def recording_mdtm(name: str) -> str:
+            calls.append(name)
+            return original_mdtm(name)
+
+        fake.size = recording_size  # type: ignore[method-assign]
+        fake.mdtm = recording_mdtm  # type: ignore[method-assign]
+        self._patch(monkeypatch, fake)
+
+        with pf.PrinterFilesClient(make_service_printer()) as client:
+            entries = client.list_dir("cache")
+
+        assert [e["name"] for e in entries] == ["job.3mf", "job.gcode"]
+        assert [e["size"] for e in entries] == [5, 9]
+        assert "cache/job.3mf" in calls
+        assert "cache/job.gcode" in calls
+
+    def test_list_dir_nlst_missing_path_maps_to_not_found(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = FakeFTPS()
+        fake.no_mlsd = True
+
+        def missing(_path: str = ".") -> list[str]:
+            raise ftplib.error_perm("550 No such directory")
+
+        fake.nlst = missing  # type: ignore[method-assign]
+        self._patch(monkeypatch, fake)
+
+        with pf.PrinterFilesClient(make_service_printer()) as client:
+            with pytest.raises(pf.PrinterFilesError) as excinfo:
+                client.list_dir("model")
+        assert excinfo.value.reason == "not_found"
 
     def test_download_bytes_and_dest(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         fake = FakeFTPS()

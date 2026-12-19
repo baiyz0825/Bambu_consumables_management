@@ -390,6 +390,37 @@ def _estimate_signature(normalized_data: dict) -> str:
     return _sha256_hex(orjson.dumps({"gcode_estimate": blob}, option=orjson.OPT_SORT_KEYS))
 
 
+def _state_signature(normalized_data: dict) -> str:
+    """Hash 所有用户可见的归一化状态（忽略 `is_full_snapshot` 传输标记）。"""
+    blob = {k: v for k, v in normalized_data.items() if k != "is_full_snapshot"}
+    return _sha256_hex(orjson.dumps(blob, option=orjson.OPT_SORT_KEYS))
+
+
+def _should_skip_normalized_event(
+    *,
+    event_type: str,
+    progress: int | None,
+    last_progress: int | None,
+    ams_sig: str,
+    last_ams_sig: str | None,
+    filament_sig: str,
+    last_filament_sig: str | None,
+    estimate_sig: str,
+    last_estimate_sig: str | None,
+    state_sig: str,
+    last_state_sig: str | None,
+) -> bool:
+    """降噪判定：只有状态、进度、AMS、耗材、估算、HMS 都未变化时才跳过写库。"""
+    return (
+        event_type == "PrintProgress"
+        and progress == last_progress
+        and ams_sig == last_ams_sig
+        and filament_sig == last_filament_sig
+        and estimate_sig == last_estimate_sig
+        and state_sig == last_state_sig
+    )
+
+
 def _make_job_key_from_normalized(printer_id: uuid.UUID, normalized_data: dict, occurred_at: datetime) -> str:
     task_id = normalized_data.get("task_id") or normalized_data.get("subtask_id")
     if isinstance(task_id, (int, float)) and task_id:
@@ -501,6 +532,27 @@ def _selftest_ams_dedup() -> None:
     should_skip_when_same = event_type == "PrintProgress" and n1.get("progress") == last_progress and _ams_signature(n1) == last_sig
     assert should_skip_when_same is True
 
+    # Lights / temperatures / fans change while progress stays fixed => must persist new event.
+    n_lights = dict(n1)
+    n_lights["lights"] = {"chamber_light": "on"}
+    assert _state_signature(n_lights) != _state_signature(n1)
+    assert (
+        _should_skip_normalized_event(
+            event_type="PrintProgress",
+            progress=50,
+            last_progress=50,
+            ams_sig=_ams_signature(n1),
+            last_ams_sig=_ams_signature(n1),
+            filament_sig=_filament_signature(n1),
+            last_filament_sig=_filament_signature(n1),
+            estimate_sig=_estimate_signature(n1),
+            last_estimate_sig=_estimate_signature(n1),
+            state_sig=_state_signature(n_lights),
+            last_state_sig=_state_signature(n1),
+        )
+        is False
+    )
+
     # Filament usage changes while progress stays the same => must NOT be treated as identical.
     p3 = _payload_with_trays(
         [
@@ -516,9 +568,18 @@ def _selftest_ams_dedup() -> None:
 
 
 async def ingest_loop(ingest_q: "asyncio.Queue[IngestItem]") -> None:
-    # (last_gcode_state, last_progress, last_ams_sig, last_fil_sig, last_est_sig, last_hms_sig)
+    # (last_gcode_state, last_progress, last_ams_sig, last_fil_sig, last_est_sig, last_hms_sig, last_state_sig)
     state_by_printer: dict[
-        uuid.UUID, tuple[str | None, int | None, str | None, str | None, str | None, str | None]
+        uuid.UUID,
+        tuple[
+            str | None,
+            int | None,
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+        ],
     ] = {}
     # Small cache to avoid decrypting the LAN code for every message.
     # printer_id -> (loaded_at_ts, printer_ip, access_code_plain)
@@ -605,20 +666,26 @@ async def ingest_loop(ingest_q: "asyncio.Queue[IngestItem]") -> None:
                 fil_sig = _filament_signature(normalized_data)
                 est_sig = _estimate_signature(normalized_data)
                 hms_sig = _hms_signature(normalized_data)
+                state_sig = _state_signature(normalized_data)
 
-                last_state, last_progress, last_ams_sig, last_fil_sig, last_est_sig, last_hms_sig = (
-                    state_by_printer.get(item.printer_id, (None, None, None, None, None, None))
+                last_state, last_progress, last_ams_sig, last_fil_sig, last_est_sig, last_hms_sig, last_state_sig = (
+                    state_by_printer.get(item.printer_id, (None, None, None, None, None, None, None))
                 )
                 event_type = _derive_event_type(gcode_state, last_state, hms_sig, last_hms_sig)
 
-                # 降噪：只有在 *进度不变* 且 *AMS 也不变* 时才跳过写入 normalized_events（raw_events 仍保留）。
-                # 这样可以保证“换料/空槽变化（但进度不动）”也会生成新事件，驱动前端更新。
-                if (
-                    event_type == "PrintProgress"
-                    and progress_int == last_progress
-                    and ams_sig == last_ams_sig
-                    and fil_sig == last_fil_sig
-                    and est_sig == last_est_sig
+                # 降噪：仅当全部用户可见状态都未变化时才跳过 normalized_events（raw_events 仍保留）。
+                if _should_skip_normalized_event(
+                    event_type=event_type,
+                    progress=progress_int,
+                    last_progress=last_progress,
+                    ams_sig=ams_sig,
+                    last_ams_sig=last_ams_sig,
+                    filament_sig=fil_sig,
+                    last_filament_sig=last_fil_sig,
+                    estimate_sig=est_sig,
+                    last_estimate_sig=last_est_sig,
+                    state_sig=state_sig,
+                    last_state_sig=last_state_sig,
                 ):
                     await session.commit()
                     continue
@@ -630,6 +697,7 @@ async def ingest_loop(ingest_q: "asyncio.Queue[IngestItem]") -> None:
                     fil_sig,
                     est_sig,
                     hms_sig,
+                    state_sig,
                 )
 
                 ev = {

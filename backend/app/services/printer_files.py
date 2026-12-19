@@ -222,7 +222,9 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
         self.port = port
         if timeout is not None:
             self.timeout = timeout
-        self.sock = socket.create_connection((self.host, self.port), self.timeout)
+        raw_sock = socket.create_connection((self.host, self.port), self.timeout)
+        self.af = raw_sock.family
+        self.sock = raw_sock
         # 自签证书：是否校验由调用方构造的 context 决定（默认 CERT_NONE）
         self.sock = self.context.wrap_socket(self.sock)
         self.file = self.sock.makefile("r", encoding=self.encoding)
@@ -384,9 +386,9 @@ class PrinterFilesClient:
     def list_dir(self, path: str) -> list[dict[str, Any]]:
         """列目录，返回 ``[{"name", "size", "mtime", "type"}, ...]``。
 
-        优先 MLSD（一次拿全 name/size/mtime）；服务器不支持（501/500）时退
-        NLST + SIZE + MDTM 逐条补齐。路径为白名单内相对路径（支持列目录本身，
-        如 ``cache``）。
+        优先 MLSD（一次拿全 name/size/mtime）；服务器不支持（500/501/502/504）
+        时退 NLST + SIZE + MDTM 逐条补齐。路径为白名单内相对路径（支持列目录
+        本身，如 ``cache``）。
         """
         rel = normalize_rel_path(path)
         ftp = self._require_ftp()
@@ -395,14 +397,21 @@ class PrinterFilesClient:
             entries = self._list_mlsd(ftp, rel)
         except ftplib.error_perm as exc:
             text = str(exc)
-            if text.startswith(("501", "500")):
+            if text.startswith(("500", "501", "502", "504")):
                 entries = None  # 服务器不支持 MLSD → 走 NLST 兜底
             else:
                 raise _classify_transfer_exc(exc, rel) from exc
         except Exception as exc:  # noqa: BLE001 - 统一映射
             raise _classify_transfer_exc(exc, rel) from exc
         if entries is None:
-            entries = self._list_nlst(ftp, rel)
+            try:
+                entries = self._list_nlst(ftp, rel)
+            except PrinterFilesError:
+                raise
+            except ftplib.error_perm as exc:
+                raise _classify_transfer_exc(exc, rel) from exc
+            except Exception as exc:  # noqa: BLE001 - 统一映射
+                raise _classify_transfer_exc(exc, rel) from exc
         return entries
 
     def _list_mlsd(self, ftp: ftplib.FTP_TLS, rel: str) -> list[dict[str, Any]]:
@@ -436,14 +445,15 @@ class PrinterFilesClient:
                 stripped.append(tail)
         entries: list[dict[str, Any]] = []
         for name in stripped:
+            remote = f"{rel.rstrip('/')}/{name}" if rel else name
             size = 0
             mtime: float | None = None
             try:
-                size = int(ftp.size(name) or 0)
+                size = int(ftp.size(remote) or 0)
             except Exception:  # noqa: BLE001 - 目录项 SIZE 常见 550，忽略
                 size = 0
             try:
-                mtime = _parse_mdtm_response(ftp.mdtm(name))
+                mtime = _parse_mdtm_response(ftp.mdtm(remote))
             except Exception:  # noqa: BLE001
                 mtime = None
             entries.append({"name": name, "size": size, "mtime": mtime, "type": "file"})

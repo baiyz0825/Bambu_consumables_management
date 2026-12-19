@@ -1,23 +1,23 @@
 """打印机摄像头接入客户端（T4-1a）。
 
 拓竹 A1/P1 系列打印机在局域网 **6000 端口** 提供 TLS 摄像头流（用户名
-``bblp``，密码是 LAN Access Code，自签证书），连接后先发认证头，服务器
-随后持续推送 JPEG 帧。参考结论来自 unofficial-bambu-mcp ``camera.py``
-（裸 socket + ssl，非 RTSP），帧间用 JPEG SOI（``FFD8``）/ EOI（``FFD9``
-标记切分——JPEG 熵编码区内 ``FF`` 后只可能跟 ``00`` 或重启标记
-``D0-D7``，不会出现 ``FFD9``，所以按标记切分是可靠的）。
+``bblp``，密码是 LAN Access Code，自签证书）。A1/P1 不是 RTSP，而是
+私有 TCP 帧协议：
+
+1. 连接建立后发送 80 字节认证包：小端 ``<IIII`` 的
+   ``(0x40, 0x3000, 0, 0)`` + 32 字节用户名 + 32 字节访问码（NUL 补齐）；
+2. 服务器随后持续推送视频帧：每帧由 16 字节小端帧头
+   ``(size, itrack, flags, reserved)`` 和紧随其后的 ``size`` 字节 JPEG
+   （``FF D8 ... FF D9``）组成。
+
+该二进制握手与帧格式已按 A1 真机（2026-12-19）核验，替换了早期未验证的
+HTTP 文本认证占位实现。
 
 **当前采用「短连接取一帧」模式**：连接 → 发认证 → 读到第一个完整 JPEG
 → 断开。理由：并发多客户端长连打印机 6000 端口可能引发固件异常（保守
 策略），且单帧模式在 2fps 的 UI 刷新下重连开销可接受。持续流模式仅在
 真机验证单帧模式可行后作为可选扩展（见 :meth:`CameraClient.read_frame`
 可循环调用来消费多帧，协议侧已按流式缓冲实现，为持续流留好接口）。
-
-认证头格式（**待真机校准 🧪**）：unofficial-bambu-mcp 的认证头确切字节
-序列真机不可用（与 T0-2 相同）无法验证，固化为模块常量
-:data:`DEFAULT_AUTH_TEMPLATE`（``{user}`` / ``{code}`` / ``{serial}`` 占
-位），env ``CAMERA_AUTH_TEMPLATE`` 可覆盖；真机首连后按抓包校准，**不
-在注释里伪装成已验证结论**。
 
 TLS 会话 / 凭据处理风格与 :mod:`app.services.printer_files` 一致：
 
@@ -35,6 +35,7 @@ import logging
 import os
 import socket
 import ssl
+import struct
 import threading
 import time
 from contextlib import contextmanager
@@ -45,15 +46,17 @@ from app.core.crypto import decrypt_str
 from app.core.lru import env_float, env_int
 
 __all__ = [
+    "AUTH_PACKET_SIZE",
     "CAMERA_PORT",
     "CAMERA_USER",
-    "DEFAULT_AUTH_TEMPLATE",
     "DEFAULT_CAMERA_MAX_FPS",
     "DEFAULT_CAMERA_TIMEOUT_S",
+    "FRAME_HEADER_SIZE",
+    "MAX_FRAME_BYTES",
     "CameraClient",
     "CameraError",
+    "build_auth_packet",
     "camera_allow_insecure_tls",
-    "camera_auth_template",
     "camera_enabled",
     "camera_max_fps",
     "camera_timeout_s",
@@ -81,10 +84,14 @@ DEFAULT_ALLOW_INSECURE_TLS: bool = True
 #: 功能开关默认值（env ``CAMERA_ENABLED`` 可关）
 DEFAULT_CAMERA_ENABLED: bool = True
 
-#: 认证请求头模板（**待真机校准 🧪**，见模块 docstring）。
-#: env ``CAMERA_AUTH_TEMPLATE`` 可覆盖，占位符 ``{user}`` ``{code}``
-#: ``{serial}`` 会在发送前替换。
-DEFAULT_AUTH_TEMPLATE: str = "GET ?user={user}&passwd={code}&serial={serial} HTTP/1.1\r\n\r\n"
+#: 认证包固定长度：16 字节头 + 32 字节用户名 + 32 字节访问码
+AUTH_PACKET_SIZE: int = 80
+
+#: 视频帧头固定长度：4 个小端 uint32（size / itrack / flags / reserved）
+FRAME_HEADER_SIZE: int = 16
+
+#: 单帧 JPEG 最大允许长度，防止畸形帧头触发无界缓冲
+MAX_FRAME_BYTES: int = 16 * 1024 * 1024
 
 #: 认证被拒的可识别响应前缀（大小写不敏感；服务器直接断流时归为 stream）
 _AUTH_REJECT_PREFIXES: tuple[bytes, ...] = (
@@ -124,14 +131,6 @@ def camera_max_fps() -> float:
     return raw if raw > 0 else DEFAULT_CAMERA_MAX_FPS
 
 
-def camera_auth_template() -> str:
-    """认证头模板（env ``CAMERA_AUTH_TEMPLATE`` 可覆盖，含占位符原样返回）。"""
-    raw = os.environ.get("CAMERA_AUTH_TEMPLATE")
-    if raw and "{user}" in raw and "{code}" in raw:
-        return raw
-    return DEFAULT_AUTH_TEMPLATE
-
-
 # ---------------------------------------------------------------------------
 # 错误类型：reason 供 API 层映射 HTTP 状态码（同 printer_files 风格）
 # ---------------------------------------------------------------------------
@@ -155,6 +154,21 @@ class CameraError(Exception):
         self.reason = reason
         self.message = message
         super().__init__(message)
+
+
+def build_auth_packet(user: str, code: str) -> bytes:
+    """构造拓竹 A1/P1 摄像头 80 字节认证包（凭据绝不进入日志/异常消息）。"""
+    user_bytes = (user or "").encode("utf-8")
+    code_bytes = (code or "").encode("utf-8")
+    if not user_bytes or not code_bytes:
+        raise CameraError("credentials", "摄像头用户名或访问码为空")
+    if len(user_bytes) > 32 or len(code_bytes) > 32:
+        raise CameraError("credentials", "摄像头用户名或访问码长度异常")
+    return (
+        struct.pack("<IIII", 0x40, 0x3000, 0, 0)
+        + user_bytes.ljust(32, b"\x00")
+        + code_bytes.ljust(32, b"\x00")
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +218,11 @@ def printer_camera_lock(printer_id: str) -> Iterator[None]:
 def _build_tls_context() -> ssl.SSLContext:
     """按 env 开关构造 TLS context（自签证书默认跳过校验）。"""
     if camera_allow_insecure_tls():
-        return ssl._create_unverified_context()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.set_ciphers("DEFAULT:@SECLEVEL=1")
+        return context
     return ssl.create_default_context()
 
 
@@ -245,22 +263,24 @@ def _classify_socket_exc(exc: Exception, stage: str) -> CameraError:
 
 
 def _extract_frame(buffer: bytes) -> tuple[bytes, bytes] | None:
-    """从累积缓冲里切出第一个完整 JPEG 帧。
+    """从二进制流缓冲里切出第一个完整 JPEG 帧。
 
-    返回 ``(frame, 剩余缓冲)``；凑不出完整帧（没找到 SOI，或 SOI 后没到
-    EOI）返回 ``None``。SOI/EOI 是二进制标记，纯函数（测试直接覆盖）。
+    帧格式：16 字节小端帧头 ``(size, itrack, flags, reserved)`` + ``size``
+    字节 JPEG。返回 ``(jpeg, 剩余缓冲)``；字节不足返回 ``None``；帧长度
+    非法或帧体不是 JPEG 时抛 :class:`CameraError`（reason=stream）。
     """
-    soi = buffer.find(b"\xff\xd8")
-    if soi < 0:
-        # 缓冲里连 SOI 都没有：只可能是不完整的帧头或纯垃圾，保守丢弃
-        # 已越过可能 SOI 起点?——不行，半帧截断场景 SOI 可能被切断在块边界，
-        # find 找不到 SOI 就整体保留（缓冲有上限控制，见 read_frame）。
+    if len(buffer) < FRAME_HEADER_SIZE:
         return None
-    eoi = buffer.find(b"\xff\xd9", soi)
-    if eoi < 0:
+    size, _itrack, _flags, _reserved = struct.unpack_from("<IIII", buffer, 0)
+    if size <= 0 or size > MAX_FRAME_BYTES:
+        raise CameraError("stream", "摄像头帧头异常（帧长度无效）")
+    frame_end = FRAME_HEADER_SIZE + size
+    if len(buffer) < frame_end:
         return None
-    frame = buffer[soi : eoi + 2]
-    return frame, buffer[eoi + 2 :]
+    frame = buffer[FRAME_HEADER_SIZE:frame_end]
+    if not frame.startswith(b"\xff\xd8"):
+        raise CameraError("stream", "摄像头返回的数据不是 JPEG 帧")
+    return frame, buffer[frame_end:]
 
 
 def looks_like_auth_reject(chunk: bytes) -> bool:
@@ -322,24 +342,32 @@ class CameraClient:
     # -- 连接与认证 ---------------------------------------------------------
 
     def _auth_request(self) -> bytes:
-        """按模板渲染认证头（模板可被 env 覆盖，格式待真机校准 🧪）。"""
-        return camera_auth_template().format(
-            user=CAMERA_USER, code=self._access_code, serial=self._serial
-        ).encode("utf-8")
+        """构造 80 字节二进制认证包。"""
+        return build_auth_packet(CAMERA_USER, self._access_code)
 
     def connect(self) -> None:
         """建立 TLS 连接并发送认证头。失败统一抛 :class:`CameraError`。"""
         if self._sock is not None:
             return
         context = _build_tls_context()
+        sock: Any | None = None
         try:
+            auth = self._auth_request()
             sock = _open_connection(self._host, CAMERA_PORT, self._timeout, context)
-            sock.sendall(self._auth_request())
+            sock.sendall(auth)
+        except CameraError:
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
         except Exception as exc:  # noqa: BLE001 - 统一映射
-            try:
-                sock.close()  # type: ignore[possibly-undefined]
-            except Exception:  # noqa: BLE001
-                pass
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:  # noqa: BLE001
+                    pass
             raise _classify_socket_exc(exc, "connect") from exc
         self._sock = sock
         logger.info(
@@ -358,7 +386,7 @@ class CameraClient:
     def read_frame(self, timeout: float | None = None) -> bytes:
         """读流直到凑出一个完整 JPEG 帧，返回帧字节。
 
-        缓冲按 SOI/EOI 切分；调用方可循环调用消费多帧（持续流模式）。
+        缓冲按 16 字节帧头 + JPEG 长度切分；调用方可循环调用消费多帧。
         超时 / 流中断 / 认证被拒分别映射不同 reason（见 :class:`CameraError`）。
         """
         sock = self._require_sock()
@@ -379,7 +407,7 @@ class CameraClient:
                 raise _classify_socket_exc(exc, "io") from exc
             if not chunk:
                 raise CameraError("stream", "摄像头连接被中断（服务器在推送完整帧前断开）")
-            # 认证被拒识别：仅看首块（认证失败时服务器回文本而非 JPEG 流）
+            # 认证被拒识别：仅看流首块（认证失败时服务器可能回文本而非二进制帧）
             if not self._buf and looks_like_auth_reject(chunk):
                 raise CameraError("auth", "摄像头认证失败：LAN 访问码不正确")
             self._buf = self._buf + chunk

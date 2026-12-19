@@ -246,7 +246,9 @@ def _summarize(out_path: Path, serial_masked: str) -> dict[str, Any]:
                 continue
             pr = p.get("print") if isinstance(p.get("print"), dict) else None
             stats["total"] += 1
-            msgv = _to_int(p.get("msg"))
+            msgv = _to_int(pr.get("msg")) if pr is not None else None
+            if msgv is None:
+                msgv = _to_int(p.get("msg"))
             if msgv == 0:
                 stats["msg0"] += 1
             elif msgv == 1:

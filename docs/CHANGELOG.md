@@ -7,6 +7,15 @@
 
 ## [未发布]
 
+### 修复：A1 真机联调（空闲态）
+
+- **摄像头协议校准**：`services/camera.py` 去掉未验证的 HTTP 文本认证模板，改为 A1/P1 私有 80 字节二进制认证包（`<IIII` `(0x40,0x3000,0,0)` + 32B 用户名 + 32B 访问码）和 16 字节帧头 + `size` 字节 JPEG 的帧解析；自签 TLS 模式启用 `DEFAULT:@SECLEVEL=1` 兼容老套件。真机 `/camera/frame` 返回有效 JPEG，连续 3 次短连接取帧和 `/camera/stream` multipart 均通过；`test_camera.py` 覆盖认证包布局、帧头/帧体校验与流式消费
+- **FTPS 兼容修复**：`_ImplicitFTPS.connect` 补设 `self.af` 修复 Python 3.12 被动数据连接 `makepasv`；A1 的 `MLSD` 返回 `502` 时回退 `NLST`；NLST 的 `SIZE/MDTM` 使用带目录前缀的远端路径，并将目录不存在的 550 统一映射为 `not_found`。真机 `cache`/`timelapse` 列表与下载通过，`model` 缺失返回 404
+- **实时降噪修正**：collector 去重条件新增完整归一化状态签名（灯光、温度、风扇、阶段等），不再因进度/AMS/耗材未变化而丢弃灯光等变化；真机灯光开→关（恢复初始状态）后 `latest-report` 与 SSE 均同步更新，`stale` 正常回落为 `false`
+- **采样统计修复**：`collector/scripts/sample_mqtt.py` 的 `_summarize` 优先读取 `payload.print.msg`（兼容顶层 `msg`），解决真实报文被误计为 0 条全量/增量的问题；新增 3 个已脱敏 A1 空闲态 fixtures（全量、心跳增量、灯光增量）及对应回归测试
+- **文档同步**：`docs/真机遥测字段.md`、`docs/数字孪生优化任务清单.md`、`docs/当前进度与已实现功能.md` 回填 A1 空闲态验证结果与仍未验证的打印/异常/其他机型边界（不记录真实 IP、序列号或访问码）
+- **回归结果**：backend **676 passed**、collector **60 passed**、frontend Vitest **198 passed（17 文件）**、`next build` 成功，Sculta `check` / `diagnose` 通过；真机仅验证 A1 空闲态、可逆灯光、摄像头与 FTPS 列表/下载，不涉及打印、删除或危险控制
+
 ### 新增：生产模块（合盘全链路）
 
 - 合盘算法库 `backend/app/plate_merger/`（20 个模块，纯标准库）：3MF 读写、换盘码三档预设渲染、全局槽位重映射、拼接注入、元数据重写、输出校验、层索引、版本指纹、自动排产

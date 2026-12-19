@@ -2,11 +2,12 @@
 
 覆盖三层：
 
-- **服务层**（``app.services.camera``）：SOI/EOI 帧切分纯函数（多帧拼接、
-  半帧截断、SOI 前有垃圾字节）、``read_frame`` 流式缓冲消费、认证被拒
-  识别（reason=auth）、超时 / 连接失败 / 流中断的中文错误分类、TLS context
-  开关（insecure 默认 / CERT_REQUIRED）、上下文管理器关闭、凭据解密失败
-  与凭据不进任何错误消息、serial/IP 脱敏、同打印机进程内互斥锁；
+- **服务层**（``app.services.camera``）：80 字节二进制认证包、16 字节帧头
+  + JPEG 帧切分（多帧拼接、半帧截断、非法帧长、非 JPEG 帧体）、流式缓冲
+  消费、认证被拒识别（reason=auth）、超时 / 连接失败 / 流中断的中文错误
+  分类、TLS context 开关（insecure 默认 / CERT_REQUIRED）、上下文管理器
+  关闭、凭据解密失败与凭据不进任何错误消息、serial/IP 脱敏、同打印机进程
+  内互斥锁；
 - **API 层**（``/printers/{id}/camera/*``）：单帧 200（image/jpeg 字节）/
   404（打印机不存在）/ 502（连接失败）/ ``CAMERA_ENABLED=false`` → 404
   （明确「未启用」文案）；MJPEG 流（multipart/x-mixed-replace 边界 + 两帧
@@ -23,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import ssl
+import struct
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -48,6 +50,17 @@ ACCESS_CODE = "12345678"
 def jpeg_frame(index: int) -> bytes:
     """合成一帧 JPEG（SOI + payload + EOI）。"""
     return b"\xff\xd8" + f"camera-frame-{index}".encode() + b"\xff\xd9"
+
+
+def pack_frame(payload: bytes, *, size: int | None = None, itrack: int = 0, flags: int = 0) -> bytes:
+    """按拓竹 A1/P1 协议封装：16 字节头 + payload。"""
+    actual_size = len(payload) if size is None else size
+    return struct.pack("<IIII", actual_size, itrack, flags, 0) + payload
+
+
+def framed_jpeg(index: int, *, itrack: int = 0, flags: int = 0) -> bytes:
+    """合成一帧带协议头的视频帧。"""
+    return pack_frame(jpeg_frame(index), itrack=itrack, flags=flags)
 
 
 # ---------------------------------------------------------------------------
@@ -139,32 +152,41 @@ def _patch_connection(monkeypatch: pytest.MonkeyPatch, factory: FakeConnectionFa
 class TestFrameExtraction:
     def test_single_complete_frame(self) -> None:
         frame = jpeg_frame(0)
-        result = cam._extract_frame(frame)
+        packet = framed_jpeg(0)
+        result = cam._extract_frame(packet)
         assert result == (frame, b"")
 
     def test_two_frames_back_to_back(self) -> None:
-        f0, f1 = jpeg_frame(0), jpeg_frame(1)
-        result = cam._extract_frame(f0 + f1)
-        assert result == (f0, f1)
+        f0, p1 = jpeg_frame(0), framed_jpeg(1)
+        result = cam._extract_frame(framed_jpeg(0) + p1)
+        assert result == (f0, p1)
 
-    def test_half_frame_truncated_returns_none(self) -> None:
-        half = jpeg_frame(0)[:6]  # 有 SOI 无 EOI
-        assert cam._extract_frame(half) is None
+    def test_partial_header_returns_none(self) -> None:
+        assert cam._extract_frame(framed_jpeg(0)[:15]) is None
 
-    def test_no_soi_returns_none(self) -> None:
-        assert cam._extract_frame(b"\x00\x01\x02") is None
+    def test_partial_payload_returns_none(self) -> None:
+        assert cam._extract_frame(framed_jpeg(0)[:-1]) is None
 
-    def test_garbage_before_soi_is_skipped(self) -> None:
+    def test_header_fields_do_not_confuse_extraction(self) -> None:
         f0 = jpeg_frame(0)
-        result = cam._extract_frame(b"junk-header" + f0)
-        assert result == (f0, b"")
+        packet = pack_frame(f0, itrack=7, flags=3)
+        assert cam._extract_frame(packet) == (f0, b"")
 
-    def test_eoi_inside_payload_does_not_confuse_split(self) -> None:
-        # payload 里含 FFD9 字节（好 JPEG 不会，但保证解析按「SOI 后第一个
-        # EOI」的口径，与真实固件行为一致时无碍）
-        buffer = b"\xff\xd8" + b"\xff\xd9" + b"\xff\xd9"
-        result = cam._extract_frame(buffer)
-        assert result == (b"\xff\xd8\xff\xd9", b"\xff\xd9")
+    def test_zero_size_frame_raises_stream(self) -> None:
+        with pytest.raises(cam.CameraError) as excinfo:
+            cam._extract_frame(struct.pack("<IIII", 0, 0, 0, 0))
+        assert excinfo.value.reason == "stream"
+
+    def test_oversized_frame_raises_stream(self) -> None:
+        header = struct.pack("<IIII", cam.MAX_FRAME_BYTES + 1, 0, 0, 0)
+        with pytest.raises(cam.CameraError) as excinfo:
+            cam._extract_frame(header)
+        assert excinfo.value.reason == "stream"
+
+    def test_non_jpeg_payload_raises_stream(self) -> None:
+        with pytest.raises(cam.CameraError) as excinfo:
+            cam._extract_frame(pack_frame(b"not-a-jpeg"))
+        assert excinfo.value.reason == "stream"
 
     def test_auth_reject_markers(self) -> None:
         assert cam.looks_like_auth_reject(b"401 Unauthorized")
@@ -181,7 +203,8 @@ class TestFrameExtraction:
 class TestCameraClient:
     def test_grab_frame_single_mode(self, monkeypatch: pytest.MonkeyPatch) -> None:
         f0, f1 = jpeg_frame(0), jpeg_frame(1)
-        sock = FakeSocket(chunks=[f0[:5], f0[5:] + f1])
+        p0 = framed_jpeg(0)
+        sock = FakeSocket(chunks=[p0[:5], p0[5:] + framed_jpeg(1)])
         factory = FakeConnectionFactory([sock])
         _patch_connection(monkeypatch, factory)
 
@@ -189,27 +212,30 @@ class TestCameraClient:
         frame = cam.grab_frame(printer)
 
         assert frame == f0
-        # 认证头：模板替换了 user/code/serial，且凭据只发往 socket（不出现在错误里）
+        # 认证包：固定 80 字节二进制握手，凭据只发往 socket
         assert len(sock.sent) == 1
-        assert b"user=bblp" in sock.sent[0]
-        assert ACCESS_CODE.encode() in sock.sent[0]
-        assert b"SERIAL-T41" in sock.sent[0]
+        auth = sock.sent[0]
+        assert len(auth) == cam.AUTH_PACKET_SIZE == 80
+        assert auth[:16] == struct.pack("<IIII", 0x40, 0x3000, 0, 0)
+        assert auth[16:48] == b"bblp".ljust(32, b"\x00")
+        assert auth[48:80] == ACCESS_CODE.encode().ljust(32, b"\x00")
         # 短连接模式：用完即断
         assert sock.closed
         assert factory.hosts == ["192.168.1.77"]
         assert factory.ports == [6000]
 
     def test_insecure_tls_context_by_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        factory = FakeConnectionFactory([FakeSocket(chunks=[jpeg_frame(0)])])
+        factory = FakeConnectionFactory([FakeSocket(chunks=[framed_jpeg(0)])])
         _patch_connection(monkeypatch, factory)
 
         cam.grab_frame(make_service_printer())
 
         assert factory.contexts and factory.contexts[0].verify_mode == ssl.CERT_NONE
+        assert factory.contexts[0].check_hostname is False
 
     def test_secure_tls_context_when_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("CAMERA_ALLOW_INSECURE_TLS", "false")
-        factory = FakeConnectionFactory([FakeSocket(chunks=[jpeg_frame(0)])])
+        factory = FakeConnectionFactory([FakeSocket(chunks=[framed_jpeg(0)])])
         _patch_connection(monkeypatch, factory)
 
         cam.grab_frame(make_service_printer())
@@ -266,7 +292,7 @@ class TestCameraClient:
         assert ACCESS_CODE not in excinfo.value.message
 
     def test_eof_before_frame_maps_to_stream(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        sock = FakeSocket(chunks=[b"\xff\xd8\x12"])  # 半帧后断开
+        sock = FakeSocket(chunks=[framed_jpeg(0)[:20]])  # 帧体未收完即断开
         _patch_connection(monkeypatch, FakeConnectionFactory([sock]))
 
         with pytest.raises(cam.CameraError) as excinfo:
@@ -315,7 +341,8 @@ class TestCameraClient:
 
     def test_read_frame_consumes_multiple_frames(self, monkeypatch: pytest.MonkeyPatch) -> None:
         f0, f1, f2 = jpeg_frame(0), jpeg_frame(1), jpeg_frame(2)
-        sock = FakeSocket(chunks=[b"junk" + f0[:4], f0[4:] + f1, f2])
+        p0, p1, p2 = framed_jpeg(0), framed_jpeg(1), framed_jpeg(2)
+        sock = FakeSocket(chunks=[p0[:5], p0[5:] + p1, p2])
         _patch_connection(monkeypatch, FakeConnectionFactory([sock]))
 
         printer = make_service_printer()
@@ -369,12 +396,19 @@ class TestCameraClient:
         monkeypatch.delenv("CAMERA_ENABLED", raising=False)
         assert cam.camera_enabled() is True
 
-    def test_auth_template_override_requires_placeholders(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("CAMERA_AUTH_TEMPLATE", "not-a-template")
-        assert cam.camera_auth_template() == cam.DEFAULT_AUTH_TEMPLATE
-        custom = "{user}|{code}|{serial}\r\n"
-        monkeypatch.setenv("CAMERA_AUTH_TEMPLATE", custom)
-        assert cam.camera_auth_template() == custom
+    def test_build_auth_packet_layout(self) -> None:
+        packet = cam.build_auth_packet(cam.CAMERA_USER, ACCESS_CODE)
+        assert len(packet) == cam.AUTH_PACKET_SIZE == 80
+        assert struct.unpack_from("<IIII", packet, 0) == (0x40, 0x3000, 0, 0)
+        assert packet[16:48] == b"bblp".ljust(32, b"\x00")
+        assert packet[48:80] == ACCESS_CODE.encode().ljust(32, b"\x00")
+
+    def test_build_auth_packet_rejects_invalid_fields(self) -> None:
+        for user, code in (("", ACCESS_CODE), ("bblp", ""), ("x" * 33, ACCESS_CODE), ("bblp", "1" * 33)):
+            with pytest.raises(cam.CameraError) as excinfo:
+                cam.build_auth_packet(user, code)
+            assert excinfo.value.reason == "credentials"
+            assert ACCESS_CODE not in excinfo.value.message
 
 
 # ---------------------------------------------------------------------------
@@ -430,7 +464,7 @@ class TestApiCameraFrame:
         engine = _make_engine()
         printer_id = _seed_printer(engine)
         f0 = jpeg_frame(0)
-        factory = FakeConnectionFactory([FakeSocket(chunks=[f0])])
+        factory = FakeConnectionFactory([FakeSocket(chunks=[framed_jpeg(0)])])
         _patch_connection(monkeypatch, factory)
         client = _make_client(engine)
 
@@ -512,7 +546,11 @@ class TestApiCameraStream:
         f0, f1 = jpeg_frame(0), jpeg_frame(1)
         # 每帧独立短连接：两个连接各吐一帧，第三个连接 EOF → 流结束
         factory = FakeConnectionFactory(
-            [FakeSocket(chunks=[f0]), FakeSocket(chunks=[f1]), FakeSocket()]
+            [
+                FakeSocket(chunks=[framed_jpeg(0)]),
+                FakeSocket(chunks=[framed_jpeg(1)]),
+                FakeSocket(),
+            ]
         )
         _patch_connection(monkeypatch, factory)
         client = _make_client(engine)

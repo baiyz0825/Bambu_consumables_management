@@ -119,6 +119,19 @@ class TestSummarize:
         assert stats["layer"] == ["108", "109"]
         assert stats["nozzle"] == ["220.5", "221.0"]
 
+    def test_nested_print_msg_takes_precedence_over_top_level(self, tmp_path: Path) -> None:
+        out = _write_jsonl(
+            tmp_path,
+            [
+                {"payload": {"msg": 0, "print": {"msg": 1, "gcode_state": "IDLE"}}},
+                {"payload": {"print": {"msg": 0, "gcode_state": "IDLE"}}},
+            ],
+        )
+        stats = sample_mqtt._summarize(out, "SE****AL")
+
+        assert stats["msg0"] == 1
+        assert stats["msg1"] == 1
+
 
 class TestMasking:
     def test_mask_serial(self) -> None:

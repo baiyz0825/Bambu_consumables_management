@@ -12,6 +12,8 @@ from collector.main import (
     _hms_to_ecode,
     _normalize_event_from_payload,
     _normalize_hms,
+    _should_skip_normalized_event,
+    _state_signature,
 )
 
 
@@ -136,6 +138,57 @@ def test_event_type_state_machine_unchanged() -> None:
     assert _derive_event_type("FINISH", "RUNNING", None, None) == "PrintEnded"
     assert _derive_event_type("FAILED", "RUNNING", None, None) == "PrintFailed"
     assert _derive_event_type("RUNNING", "RUNNING", None, None) == "PrintProgress"
+
+
+def test_state_signature_ignores_full_snapshot_flag() -> None:
+    n = _normalize_event_from_payload(_payload(lights_report=[{"node": "chamber_light", "mode": "off"}]))
+    assert n is not None
+    assert _state_signature({**n, "is_full_snapshot": True}) == _state_signature(
+        {**n, "is_full_snapshot": False}
+    )
+
+
+def test_state_change_without_progress_change_is_not_deduped() -> None:
+    base = _normalize_event_from_payload(
+        _payload(
+            lights_report=[{"node": "chamber_light", "mode": "off"}],
+            nozzle_temper=30.0,
+            cooling_fan_speed=0,
+        )
+    )
+    changed = {
+        **base,
+        "lights": {"chamber_light": "on"},
+        "nozzle_temper": 215.0,
+        "cooling_fan_speed": 128,
+    }
+    assert _state_signature(changed) != _state_signature(base)
+    assert not _should_skip_normalized_event(
+        event_type="PrintProgress",
+        progress=base["progress"],
+        last_progress=base["progress"],
+        ams_sig="same",
+        last_ams_sig="same",
+        filament_sig="same",
+        last_filament_sig="same",
+        estimate_sig="same",
+        last_estimate_sig="same",
+        state_sig=_state_signature(changed),
+        last_state_sig=_state_signature(base),
+    )
+    assert _should_skip_normalized_event(
+        event_type="PrintProgress",
+        progress=base["progress"],
+        last_progress=base["progress"],
+        ams_sig="same",
+        last_ams_sig="same",
+        filament_sig="same",
+        last_filament_sig="same",
+        estimate_sig="same",
+        last_estimate_sig="same",
+        state_sig=_state_signature(base),
+        last_state_sig=_state_signature(base),
+    )
 
 
 def test_missing_fields_do_not_break_normalization() -> None:
