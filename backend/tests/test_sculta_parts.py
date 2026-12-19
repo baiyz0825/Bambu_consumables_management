@@ -361,6 +361,7 @@ class TestGeneratePart:
     def test_concurrency_slot_and_release_on_error(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        monkeypatch.setenv(sculta_parts.CLI_ENV, str(_fail_cli(tmp_path)))
         monkeypatch.setattr(
             sculta_parts, "_GENERATE_SLOTS", threading.BoundedSemaphore(1)
         )
@@ -372,7 +373,6 @@ class TestGeneratePart:
         finally:
             sculta_parts._GENERATE_SLOTS.release()
 
-        monkeypatch.setenv(sculta_parts.CLI_ENV, str(_fail_cli(tmp_path)))
         with pytest.raises(ScultaPartError):
             sculta_parts.generate_part("pa-tower")
         # 失败路径也必须释放并发槽
