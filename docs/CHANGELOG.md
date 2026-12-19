@@ -75,7 +75,8 @@
 - 同步 `docs/当前进度与已实现功能.md`、`docs/功能说明.md`、`docs/架构.md`、`docs/界面.md`、任务台账、`frontend/README.md`、`frontend/public/models/README.md` 与 `tools/sculta/README.md`
 - 使用隔离演示数据生成并提交 5 张界面截图（`production.png`、`production-merge.png`、`production-gcodes.png`、`production-parts.png`、`printer-detail.png`）；未接触真实数据库或打印机
 - 最终门禁：backend **670 passed**、collector **54 passed**、frontend Vitest **198 passed（17 文件）**、`next build` 成功（21 页面）；Sculta `npm run check`（含 21 组参数化校验）与 `npm run diagnose`（13 脚本 / 33 零件 / 水密 33 / 0 错误 / 0 警告）均通过；`git diff --check` 无差异
-- 本地任务 T0~T7 收口并 push 到 `origin/feat/digital-twin-v2`；T6-1 实机联调保持 ⏸，真机/Studio 重载/真实 3D 拾取/GitHub Actions 实际运行等外部验证保留 🧪；外层 `3d-printer-cut` 仓库未修改
+- 本地任务 T0~T7 收口并 push 到 `origin/feat/digital-twin-v2`；T6-1 实机联调保持 ⏸，真机/Studio 重载/真实 3D 拾取等外部验证保留 🧪；外层 `3d-printer-cut` 仓库未修改
+- CI 收口：修复 `test_sculta_parts.py` 并发用例未注入 fake CLI、在无 Sculta runner 上误报 `cli_not_found` 的问题（`cc4f278`）；GitHub Actions run `50422087444` 的 backend / collector / frontend / sculta 四 job 全部通过
 
 ### 新增：HMS 故障诊断与采集字段扩充
 
