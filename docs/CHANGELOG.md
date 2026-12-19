@@ -14,7 +14,7 @@
 - **真实打印件渲染**：真实 3MF 几何贴合 GLB 床板位置，裁剪高度从实际床面基准起算，并复用 `printBedY` 与热床同步前后移动；龙门/喷头随层高升降、喷头沿横梁走 X
 - **首层换盘误报修复**：`layer_meta[0].is_plate_change=true` 是首盘开始标记，回退判断排除第 1 层，单盘任务不再误显示“换盘中”或把喷头移向 AMS 侧
 - **SSE 不被 gzip 缓冲**：新增 `SSESafeGZipMiddleware`，`text/event-stream` 与已有 `Content-Encoding` 响应逐帧直通，普通大 JSON 继续 gzip；隔离浏览器实测写库到 SSE 推送约 150–300ms，不再依赖 15 秒轮询兜底
-- **验证**：backend **687 passed**（含 GLB 规范化 9 项、SSE gzip 2 项）、collector **60 passed**、frontend Vitest **205 passed（18 文件）**、`next build` 成功；隔离 SQLite 浏览器的运行帧与 Layer 1→50 截图差分确认喷头/横梁/热床及打印件运动，WebGL 2 无上下文丢失、无页面异常。按用户要求，真机打印与其他机型外观验收保留 🧪
+- **验证**：backend **687 passed**（含 GLB 规范化 9 项、SSE gzip 2 项）、collector **60 passed**、frontend Vitest **205 passed（18 文件）**、`next build` 成功；隔离 SQLite 浏览器的运行帧与 Layer 1→50 截图差分确认喷头/横梁/热床及打印件运动，WebGL 2 无上下文丢失、无页面异常；GitHub Actions run `50431722758` 四 job 全部通过。按用户要求，真机打印与其他机型外观验收保留 🧪
 
 ### 修复：A1 真机联调（空闲态）
 
