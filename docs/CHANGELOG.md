@@ -7,6 +7,14 @@
 
 ## [未发布]
 
+### 新增：AMS Lite 高精度原创 Sculta 资产（T7-11）
+
+- **高精度原创资产**：重写 `tools/sculta/scripts/ams-lite-sculta.pipe`，按官方公开规格 397×208×342 mm 以 1:1 建模，保留 `ams → frame + coil_0..coil_3` 契约；`ams-lite-sculta.glb` 由约 40 KB / 1,122 tris 升级为约 1.7 MB / 59,572 tris
+- **结构与细节**：圆角胶囊机身与装饰盖板/螺丝、左右两列 × 前后两排四槽料盘座、Ø195.6 mm 双法兰（中心孔/减重孔/加强环）、轴套/端盖/夹爪、A 字支架/底脚/鞍座、2×2 送料塔/观察窗/橙色齿轮/黄色释放钮/顶拨片、四根 PTFE 导丝管与背部线缆；静态件合并为无 findings 的 `frame`，四个线材卷独立为 `coil_0..coil_3`
+- **1:1 尺度与联动**：`model-manifest.js` 移除旧 0.82 基准与 A1 mini 比例缩放，A1 / A1 mini 均使用 `glbScale=1000`、`scale=1`，位置更新为 `[420, 0, -70]` / `[378, 0, -58]`；`coilGroupTransform` 改为绕料卷包围盒中心做 X/Y 径向缩放并保持 Z 轴盘宽；参数化回退 `AmsLiteModel` 同步为同一套 1:1 布局、双法兰、端盖、送料塔与颜色/余量/换料/HMS 联动
+- **来源与边界**：几何仅依据官方公开规格与外观结构原创，未导入或复刻 MakerWorld/GrabCAD 受限许可 CAD；Sculta 脚本与 GLB 的许可/来源说明同步更新到 `tools/sculta/README.md` 与 `frontend/public/models/README.md`
+- **验证**：Sculta `npm run check` 通过（含 21 组参数化校验），`npm run diagnose` 覆盖 13 脚本 / 33 零件、33 个水密、0 错误 / 0 警告；四视图渲染确认 397×208×342 mm 与四槽/送料布局；backend **687 passed**、collector **60 passed**、frontend Vitest **205 passed（18 文件）**、`next build` 成功（21 页面）。真机外观与真实浏览器 3D 拾取按约定保留 🧪
+
 ### 修复：数字孪生轨道渲染与 SSE 流式推送（T7-9 / T7-10）
 
 - **A1 GLB 锚点生效**：`a1.glb` 的 `NAUO1..NAUO8` 占位节点名按同文件 mesh 名规范化为 `Bambulab_A1_*`，新增 `backend/scripts/normalize_twin_glb.py`（保留层级、矩阵与 BIN 块，可 dry-run/幂等执行）及对应单测；此前龙门、喷头、热床、屏幕锚点全部为空的问题修复
@@ -84,7 +92,7 @@
 ### 新增：AMS Lite Sculta GLB 挂载与回退（T7-6）
 
 - A1 / A1 mini 优先挂载 `frontend/public/models/ams-lite-sculta.glb`，按精确节点名 `coil_0..coil_3` 驱动料盘颜色、余量径向缩放、换料目标槽脉冲、HMS 07/未知模块红闪与拾取高亮；AMS 信息卡补充归一化余量百分比
-- Sculta GLB 以米导出、Three.js 场景以毫米计：A1 `glbScale=1000`，A1 mini `1000 × (0.7 / 0.82)`；几何已含 A1 的 0.82 基准，不重复叠加缩放
+- Sculta GLB 以米导出、Three.js 场景以毫米计：A1 `glbScale=1000`，A1 mini `1000 × (0.7 / 0.82)`；几何已含 A1 的 0.82 基准，不重复叠加缩放（尺寸/布局已由 T7-11 升级为官方 1:1 原创资产，见上）
 - 克隆场景和材质避免污染 `useGLTF` 缓存，卸载仅释放克隆材质；HEAD 探测失败、文件缺失或 glTF 加载异常时回退参数化 `AmsLiteModel`，P1 / X1 保持标准 `AmsUnitModel`
 - 新增 `frontend/tests/ams-lite-glb.test.js` 11 例（GLB 契约/槽位尺寸顺序、精确节点解析、机型策略与回退、`ModelBoundary`、余量/换料/故障/缩放）并扩充 `twin-interaction.test.js`；frontend 全量 **198 passed（17 文件）**、`next build` 成功。真机浏览器 3D 拾取与实机外观保留 🧪
 

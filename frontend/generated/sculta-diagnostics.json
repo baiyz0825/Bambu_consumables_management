@@ -1344,118 +1344,118 @@
         {
           "name": "coil_0",
           "invariants": {
-            "verts": 128,
-            "faces": 128,
-            "tris": 256,
+            "verts": 1152,
+            "faces": 1152,
+            "tris": 2304,
             "watertight": true,
             "non_manifold_edges": 0,
             "boundary_edges": 0,
             "degenerate_faces": 0,
             "nan_verts": 0,
             "components": 1,
-            "volume": 586581.973,
-            "surface_area": 52912.722,
+            "volume": 928165.953,
+            "surface_area": 77475.077,
             "bbox_min": [
-              -18,
-              -171,
-              176
+              -189,
+              -89.75,
+              78.5
             ],
             "bbox_max": [
-              18,
-              -23,
-              324
+              -8,
+              -47.75,
+              259.5
             ],
             "size": [
-              36,
-              148,
-              148
+              181,
+              42,
+              181
             ]
           },
           "features": {
             "wall_thickness": {
-              "median": 46.86,
-              "min": 36,
-              "p01": 36,
-              "samples": 128
+              "median": 57.219,
+              "min": 42,
+              "p01": 42,
+              "samples": 111
             },
             "symmetry": [
               true,
-              true,
+              false,
               true
             ],
-            "plane_count": 2,
+            "plane_count": 16,
             "cylinder_count": 2,
             "cylinders": [
               {
                 "kind": "bore",
-                "axis_label": "+x",
-                "diameter": 32,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 65.6,
+                "height": 42
               },
               {
                 "kind": "boss",
-                "axis_label": "+x",
-                "diameter": 148,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 181,
+                "height": 3.2
               }
             ]
           },
           "sections": [
             {
               "part": "coil_0",
-              "z": 213,
+              "z": 123.75,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                -160.727
+                -176.875,
+                -89.75
               ],
               "xy_max": [
-                18,
-                -33.273
+                -20.125,
+                -47.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             },
             {
               "part": "coil_0",
-              "z": 250,
+              "z": 169,
               "loops": 2,
-              "area": 4176,
-              "perimeter": 376,
+              "area": 4811.88,
+              "perimeter": 400.156,
               "xy_min": [
-                -18,
-                -171
+                -189,
+                -89.75
               ],
               "xy_max": [
-                18,
-                -23
+                -8,
+                -47.75
               ],
               "size": [
-                36,
-                148
+                181,
+                42
               ]
             },
             {
               "part": "coil_0",
-              "z": 287,
+              "z": 214.25,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                -160.727
+                -176.875,
+                -89.75
               ],
               "xy_max": [
-                18,
-                -33.273
+                -20.125,
+                -47.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             }
           ],
@@ -1464,118 +1464,118 @@
         {
           "name": "coil_1",
           "invariants": {
-            "verts": 128,
-            "faces": 128,
-            "tris": 256,
+            "verts": 1152,
+            "faces": 1152,
+            "tris": 2304,
             "watertight": true,
             "non_manifold_edges": 0,
             "boundary_edges": 0,
             "degenerate_faces": 0,
             "nan_verts": 0,
             "components": 1,
-            "volume": 586581.973,
-            "surface_area": 52912.722,
+            "volume": 928165.953,
+            "surface_area": 77475.077,
             "bbox_min": [
-              -18,
-              23,
-              176
+              -189,
+              47.75,
+              78.5
             ],
             "bbox_max": [
-              18,
-              171,
-              324
+              -8,
+              89.75,
+              259.5
             ],
             "size": [
-              36,
-              148,
-              148
+              181,
+              42,
+              181
             ]
           },
           "features": {
             "wall_thickness": {
-              "median": 46.86,
-              "min": 36,
-              "p01": 36,
-              "samples": 128
+              "median": 42,
+              "min": 42,
+              "p01": 42,
+              "samples": 109
             },
             "symmetry": [
               true,
-              true,
+              false,
               true
             ],
-            "plane_count": 2,
+            "plane_count": 16,
             "cylinder_count": 2,
             "cylinders": [
               {
                 "kind": "bore",
-                "axis_label": "+x",
-                "diameter": 32,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 65.6,
+                "height": 42
               },
               {
                 "kind": "boss",
-                "axis_label": "+x",
-                "diameter": 148,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 181,
+                "height": 3.2
               }
             ]
           },
           "sections": [
             {
               "part": "coil_1",
-              "z": 213,
+              "z": 123.75,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                33.273
+                -176.875,
+                47.75
               ],
               "xy_max": [
-                18,
-                160.727
+                -20.125,
+                89.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             },
             {
               "part": "coil_1",
-              "z": 250,
+              "z": 169,
               "loops": 2,
-              "area": 4176,
-              "perimeter": 376,
+              "area": 4811.88,
+              "perimeter": 400.156,
               "xy_min": [
-                -18,
-                23
+                -189,
+                47.75
               ],
               "xy_max": [
-                18,
-                171
+                -8,
+                89.75
               ],
               "size": [
-                36,
-                148
+                181,
+                42
               ]
             },
             {
               "part": "coil_1",
-              "z": 287,
+              "z": 214.25,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                33.273
+                -176.875,
+                47.75
               ],
               "xy_max": [
-                18,
-                160.727
+                -20.125,
+                89.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             }
           ],
@@ -1584,118 +1584,118 @@
         {
           "name": "coil_2",
           "invariants": {
-            "verts": 128,
-            "faces": 128,
-            "tris": 256,
+            "verts": 1152,
+            "faces": 1152,
+            "tris": 2304,
             "watertight": true,
             "non_manifold_edges": 0,
             "boundary_edges": 0,
             "degenerate_faces": 0,
             "nan_verts": 0,
             "components": 1,
-            "volume": 586581.973,
-            "surface_area": 52912.722,
+            "volume": 928165.953,
+            "surface_area": 77475.077,
             "bbox_min": [
-              -18,
-              -171,
-              26
+              8,
+              -89.75,
+              78.5
             ],
             "bbox_max": [
-              18,
-              -23,
-              174
+              189,
+              -47.75,
+              259.5
             ],
             "size": [
-              36,
-              148,
-              148
+              181,
+              42,
+              181
             ]
           },
           "features": {
             "wall_thickness": {
-              "median": 36,
-              "min": 36,
-              "p01": 36,
-              "samples": 127
+              "median": 57.219,
+              "min": 42,
+              "p01": 42,
+              "samples": 112
             },
             "symmetry": [
               true,
-              true,
+              false,
               true
             ],
-            "plane_count": 2,
+            "plane_count": 16,
             "cylinder_count": 2,
             "cylinders": [
               {
                 "kind": "bore",
-                "axis_label": "+x",
-                "diameter": 32,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 65.6,
+                "height": 42
               },
               {
                 "kind": "boss",
-                "axis_label": "+x",
-                "diameter": 148,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 181,
+                "height": 3.2
               }
             ]
           },
           "sections": [
             {
               "part": "coil_2",
-              "z": 63,
+              "z": 123.75,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                -160.727
+                20.125,
+                -89.75
               ],
               "xy_max": [
-                18,
-                -33.273
+                176.875,
+                -47.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             },
             {
               "part": "coil_2",
-              "z": 100,
+              "z": 169,
               "loops": 2,
-              "area": 4176,
-              "perimeter": 376,
+              "area": 4811.88,
+              "perimeter": 400.156,
               "xy_min": [
-                -18,
-                -171
+                8,
+                -89.75
               ],
               "xy_max": [
-                18,
-                -23
+                189,
+                -47.75
               ],
               "size": [
-                36,
-                148
+                181,
+                42
               ]
             },
             {
               "part": "coil_2",
-              "z": 137,
+              "z": 214.25,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                -160.727
+                20.125,
+                -89.75
               ],
               "xy_max": [
-                18,
-                -33.273
+                176.875,
+                -47.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             }
           ],
@@ -1704,118 +1704,118 @@
         {
           "name": "coil_3",
           "invariants": {
-            "verts": 128,
-            "faces": 128,
-            "tris": 256,
+            "verts": 1152,
+            "faces": 1152,
+            "tris": 2304,
             "watertight": true,
             "non_manifold_edges": 0,
             "boundary_edges": 0,
             "degenerate_faces": 0,
             "nan_verts": 0,
             "components": 1,
-            "volume": 586581.973,
-            "surface_area": 52912.722,
+            "volume": 928165.953,
+            "surface_area": 77475.077,
             "bbox_min": [
-              -18,
-              23,
-              26
+              8,
+              47.75,
+              78.5
             ],
             "bbox_max": [
-              18,
-              171,
-              174
+              189,
+              89.75,
+              259.5
             ],
             "size": [
-              36,
-              148,
-              148
+              181,
+              42,
+              181
             ]
           },
           "features": {
             "wall_thickness": {
-              "median": 36,
-              "min": 36,
-              "p01": 36,
-              "samples": 127
+              "median": 57.219,
+              "min": 42,
+              "p01": 42,
+              "samples": 113
             },
             "symmetry": [
               true,
-              true,
+              false,
               true
             ],
-            "plane_count": 2,
+            "plane_count": 16,
             "cylinder_count": 2,
             "cylinders": [
               {
                 "kind": "bore",
-                "axis_label": "+x",
-                "diameter": 32,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 65.6,
+                "height": 42
               },
               {
                 "kind": "boss",
-                "axis_label": "+x",
-                "diameter": 148,
-                "height": 36
+                "axis_label": "+y",
+                "diameter": 181,
+                "height": 3.2
               }
             ]
           },
           "sections": [
             {
               "part": "coil_3",
-              "z": 63,
+              "z": 123.75,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                33.273
+                20.125,
+                47.75
               ],
               "xy_max": [
-                18,
-                160.727
+                176.875,
+                89.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             },
             {
               "part": "coil_3",
-              "z": 100,
+              "z": 169,
               "loops": 2,
-              "area": 4176,
-              "perimeter": 376,
+              "area": 4811.88,
+              "perimeter": 400.156,
               "xy_min": [
-                -18,
-                23
+                8,
+                47.75
               ],
               "xy_max": [
-                18,
-                171
+                189,
+                89.75
               ],
               "size": [
-                36,
-                148
+                181,
+                42
               ]
             },
             {
               "part": "coil_3",
-              "z": 137,
+              "z": 214.25,
               "loops": 1,
-              "area": 4588.327,
-              "perimeter": 326.907,
+              "area": 6542.426,
+              "perimeter": 399.373,
               "xy_min": [
-                -18,
-                33.273
+                20.125,
+                47.75
               ],
               "xy_max": [
-                18,
-                160.727
+                176.875,
+                89.75
               ],
               "size": [
-                36,
-                127.454
+                156.751,
+                42
               ]
             }
           ],
@@ -1824,105 +1824,298 @@
         {
           "name": "frame",
           "invariants": {
-            "verts": 51,
-            "faces": 98,
-            "tris": 98,
+            "verts": 24674,
+            "faces": 50356,
+            "tris": 50356,
             "watertight": true,
             "non_manifold_edges": 0,
             "boundary_edges": 0,
             "degenerate_faces": 0,
             "nan_verts": 0,
             "components": 1,
-            "volume": 771879,
-            "surface_area": 152950,
+            "volume": 7589548.061,
+            "surface_area": 930891.301,
             "bbox_min": [
-              -81,
-              -184.5,
+              -198.5,
+              -104,
               0
             ],
             "bbox_max": [
-              38.5,
-              184.5,
-              317
+              198.5,
+              104,
+              342
             ],
             "size": [
-              119.5,
-              369,
-              317
+              397,
+              208,
+              342
             ]
           },
           "features": {
             "wall_thickness": {
-              "median": 22,
-              "min": 11,
-              "p01": 11,
-              "samples": 98
+              "median": 14,
+              "min": 1.091,
+              "p01": 1.117,
+              "samples": 62
             },
             "symmetry": [
-              false,
               true,
+              false,
               false
             ],
             "plane_count": 16,
-            "cylinder_count": 0,
-            "cylinders": []
+            "cylinder_count": 32,
+            "cylinders": [
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 186.4,
+                "height": 191.1
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 186.4,
+                "height": 191.1
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 100,
+                "height": 52.2
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 100,
+                "height": 52.2
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 90,
+                "height": 62.6
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 90,
+                "height": 62.6
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              },
+              {
+                "kind": "bore",
+                "axis_label": "+y",
+                "diameter": 12.8,
+                "height": 3.5
+              }
+            ]
           },
           "sections": [
             {
               "part": "frame",
-              "z": 79.25,
-              "loops": 2,
-              "area": 968,
-              "perimeter": 176,
+              "z": 85.5,
+              "loops": 9,
+              "area": 21914.704,
+              "perimeter": 2553.617,
               "xy_min": [
-                -81,
-                -147
+                -156.257,
+                -95.55
               ],
               "xy_max": [
-                -59,
-                147
+                156.257,
+                95.55
               ],
               "size": [
-                22,
-                294
+                312.514,
+                191.1
               ]
             },
             {
               "part": "frame",
-              "z": 158.5,
-              "loops": 2,
-              "area": 968,
-              "perimeter": 176,
+              "z": 171,
+              "loops": 18,
+              "area": 47286.375,
+              "perimeter": 3975.766,
               "xy_min": [
-                -81,
-                -147
+                -198.388,
+                -104
               ],
               "xy_max": [
-                -59,
-                147
+                198.388,
+                104
               ],
               "size": [
-                22,
-                294
+                396.775,
+                208
               ]
             },
             {
               "part": "frame",
-              "z": 237.75,
-              "loops": 2,
-              "area": 968,
-              "perimeter": 176,
+              "z": 256.5,
+              "loops": 10,
+              "area": 20641.812,
+              "perimeter": 2339.164,
               "xy_min": [
-                -81,
-                -147
+                -150.62,
+                -95.55
               ],
               "xy_max": [
-                -59,
-                147
+                150.62,
+                95.55
               ],
               "size": [
-                22,
-                294
+                301.239,
+                191.1
               ]
             }
           ],
@@ -1939,61 +2132,61 @@
           "a": "coil_0",
           "b": "coil_1",
           "kind": "CLEAR",
-          "min_distance": 46
+          "min_distance": 95.5
         },
         {
           "a": "coil_0",
           "b": "coil_2",
           "kind": "CLEAR",
-          "min_distance": 2
+          "min_distance": 16
         },
         {
           "a": "coil_0",
           "b": "coil_3",
           "kind": "CLEAR",
-          "min_distance": 97.836
+          "min_distance": 96.831
         },
         {
           "a": "coil_0",
           "b": "frame",
           "kind": "CLEAR",
-          "min_distance": 2
+          "min_distance": 0.3
         },
         {
           "a": "coil_1",
           "b": "coil_2",
           "kind": "CLEAR",
-          "min_distance": 97.836
+          "min_distance": 96.831
         },
         {
           "a": "coil_1",
           "b": "coil_3",
           "kind": "CLEAR",
-          "min_distance": 2
+          "min_distance": 16
         },
         {
           "a": "coil_1",
           "b": "frame",
           "kind": "CLEAR",
-          "min_distance": 2
+          "min_distance": 0.3
         },
         {
           "a": "coil_2",
           "b": "coil_3",
           "kind": "CLEAR",
-          "min_distance": 46
+          "min_distance": 95.5
         },
         {
           "a": "coil_2",
           "b": "frame",
           "kind": "CLEAR",
-          "min_distance": 15
+          "min_distance": 0.3
         },
         {
           "a": "coil_3",
           "b": "frame",
           "kind": "CLEAR",
-          "min_distance": 15
+          "min_distance": 0.3
         }
       ],
       "diagnostics": []

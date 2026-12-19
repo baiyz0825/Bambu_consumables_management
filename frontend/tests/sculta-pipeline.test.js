@@ -72,6 +72,24 @@ function glbTriangles(json) {
   return tris;
 }
 
+/** 汇总所有有网格节点的 POSITION 包围盒（Sculta 仅用 translation，无旋转/缩放）。 */
+function glbBounds(json) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const node of json.nodes ?? []) {
+    if (node.mesh == null) continue;
+    const t = node.translation ?? [0, 0, 0];
+    for (const prim of json.meshes[node.mesh].primitives ?? []) {
+      const acc = json.accessors[prim.attributes.POSITION];
+      for (let axis = 0; axis < 3; axis += 1) {
+        min[axis] = Math.min(min[axis], acc.min[axis] + t[axis]);
+        max[axis] = Math.max(max[axis], acc.max[axis] + t[axis]);
+      }
+    }
+  }
+  return { min, max, size: max.map((value, axis) => value - min[axis]) };
+}
+
 describe("T5-1 Sculta 资产管线", () => {
   it("GLB 产物存在（a1-sculta / ams-lite-sculta）", () => {
     expect(existsSync(path.join(MODELS_DIR, "a1-sculta.glb"))).toBe(true);
@@ -138,6 +156,44 @@ describe("T5-1 Sculta 资产管线", () => {
     // 料卷节点名 "coil_N" 本身不命中 ams 正则——依赖父级 "ams" 的
     // 「命中即整棵子树归该锚点」规则（与 ams-lite-model.js 的 coilRefs 命名对齐）
     expect(classifyAnchorName("coil_0")).toBeNull();
+
+    // T7-11：官方规格 397×208×342mm（GLB 为米、Y-up → X 宽 / Y 高 / Z 深）。
+    const { size } = glbBounds(json);
+    expect(size[0]).toBeCloseTo(0.397, 3);
+    expect(size[1]).toBeCloseTo(0.342, 3);
+    expect(size[2]).toBeCloseTo(0.208, 3);
+    expect(glbTriangles(json)).toBeGreaterThan(20000);
+
+    // frame 是单节点多材质网格，覆盖机身/支架/法兰/送料器/齿轮/按钮/PTFE。
+    const frameMeshNodes = json.nodes.filter(
+      (node) => node.name === "frame" && node.mesh != null
+    );
+    expect(frameMeshNodes).toHaveLength(1);
+    const frameMesh = json.meshes[frameMeshNodes[0].mesh];
+    expect(frameMesh.primitives.length).toBeGreaterThanOrEqual(12);
+    const frameMaterials = new Set(
+      frameMesh.primitives.map((prim) => json.materials[prim.material]?.name)
+    );
+    for (const name of [
+      "ams_body",
+      "ams_flange",
+      "ams_holder",
+      "ams_feeder",
+      "ams_gear",
+      "ams_release",
+      "ams_stand",
+      "ams_ptfe"
+    ]) {
+      expect(frameMaterials.has(name), `frame 缺少材质 ${name}`).toBe(true);
+    }
+
+    // 四个 coil 是独立节点，按左右 × 前后分布。
+    for (let i = 0; i < 4; i += 1) {
+      const meshNodes = json.nodes.filter(
+        (node) => node.name === `coil_${i}` && node.mesh != null
+      );
+      expect(meshNodes, `coil_${i} 应有独立网格节点`).toHaveLength(1);
+    }
   });
 
   it("a1 产物尺寸与 A1_GEOMETRY 构建体积同量级（256³ 床板）", () => {

@@ -20,7 +20,7 @@ tools/sculta/
 │   ├── a1-mini-sculta.pipe   # A1 mini 单立柱悬臂示意整机
 │   ├── p1s-sculta.pipe       # P1P/P1S 封闭机箱示意整机
 │   ├── x1c-sculta.pipe       # X1C 深色封闭机箱示意整机
-│   ├── ams-lite-sculta.pipe  # AMS Lite 料仓（frame + coil_0..coil_3）
+│   ├── ams-lite-sculta.pipe  # T7-11 高精度 AMS Lite（frame + coil_0..coil_3）
 │   └── parts/                # T5-3 可打印校准/实用件（.pipe → frontend/public/parts/*.stl）
 └── README.md             # 本文件
 ```
@@ -93,9 +93,9 @@ Sculta JS/WASM API：
 | `a1-mini-sculta.glb` | ~15 KB | A1 mini 单立柱悬臂示意整机（180³，~260 tris） | 同上 |
 | `p1s-sculta.glb` | ~16 KB | P1P/P1S 封闭机箱示意整机（256³，~306 tris） | 同上 |
 | `x1c-sculta.glb` | ~16 KB | X1/X1C/X1E 深色封闭机箱示意整机（256³，~306 tris） | 同上 |
-| `ams-lite-sculta.glb` | ~40 KB | AMS Lite：支架 + 4 料卷位（~1122 tris） | 根节点 `ams`，子节点 `coil_0..coil_3` + `frame` |
+| `ams-lite-sculta.glb` | ~1.7 MB | T7-11 原创高精度 AMS Lite：397×208×342 mm、四槽料盘法兰/线材卷、A 字支架、2×2 送料塔与 PTFE 导丝管（~59,572 tris） | 根节点 `ams`，子节点 `coil_0..coil_3` + `frame` |
 
-五份 GLB 均远小于 2MB，**入库提交**（twin 现有 `a1.glb` 也入库；全新 checkout 无需
+五份 GLB 均小于 2MB，**入库提交**（twin 现有 `a1.glb` 也入库；全新 checkout 无需
 本地装 Sculta 即可跑 frontend 测试与构建）。
 
 ## 接入 twin（T5-2 已接线）
@@ -111,8 +111,10 @@ Sculta JS/WASM API：
 - A1 / A1 mini 优先挂载 `ams-lite-sculta.glb`（`modelEntry.ams.glbPath`），
   按 `coil_0..coil_3` 驱动颜色、余量径向缩放、换料目标槽与 HMS 07 故障高亮；
   HEAD 探测失败、glTF 加载异常或文件缺失时回退参数化 `AmsLiteModel`。
-  该 GLB 以米导出且几何已含 A1 的 0.82 基准；场景以毫米计，挂载时只做
-  `glbScale=1000`，A1 mini 为 `1000 × (0.7 / 0.82)`，避免重复叠加根缩放。
+  T7-11 起该 GLB 按官方公开规格 397×208×342 mm 以 1:1 建模、以米导出；
+  Three.js 场景以毫米计，A1 / A1 mini 均只做 `glbScale=1000`，不再使用
+  旧的 0.82 基准或打印机比例缩放。A1 mini 通过 `ams.position` 右移避免
+  与 335 mm 机身重叠；参数化回退 `AmsLiteModel` 使用同一套 1:1 布局。
 
 ## 建模脚本语法要点（踩坑记录）
 
@@ -126,14 +128,17 @@ Sculta JS/WASM API：
   是 lint finding。让连接件互相嵌入体积，而不是贴面。
 - 所有 prims（box/cyl/pipe）以**中心**为原点居中；`| pivot("base")` 把零件
   原点移到包围盒底部（建议每个 part 最后设置）。
-- 4 个相同几何的 coil 在 GLB 里会去重共享 1 个 mesh，节点仍各自独立命名。
+- T7-11 的 4 个 coil 各自独立导出为 `coil_0..coil_3` 网格节点，均为
+  `ams` 根节点的直接子节点；静态法兰/轴芯归 `frame`，仅线材卷可着色缩放。
 
-## 降级说明（T5-1b 简化取舍）
+## 简化/原创资产边界
 
 - A1：风罩/线壳/圆角底座等曲面简化为方框+圆柱组合；屏幕保持竖直
   （真实 ~20° 后仰：对已旋转零件做布尔并会与底座干涉，见上）。
-- AMS：料卷简化为带中心孔厚环（真实为「线材卷+双侧盘片」）；进料器方块与
-  黄色送丝齿轮省略。
+- AMS Lite（T7-11）：依据官方公开尺寸与外观结构原创建模，补齐双法兰料卷、
+  轴套/端盖、A 字支架、送料塔/观察窗/齿轮/黄色释放钮与 PTFE 管；不导入
+  MakerWorld/GrabCAD 等受限许可 CAD，因此是“原创高精度结构近似”，不等同
+  厂商原厂 CAD，未做实机外观对照。
 - A1 mini / P1S / X1C：以悬臂/封闭机箱的尺寸与锚点关系为主，省略真实曲面、
   门板、线缆与内部细节；只用于数字孪生结构与联动，不代表官方外观精度。
 

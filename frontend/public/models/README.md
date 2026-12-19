@@ -9,7 +9,7 @@
 | `a1-mini-sculta.glb` | A1 mini | 单立柱悬臂、180³ 示意级资产 |
 | `p1s-sculta.glb` | P1P / P1S | 封闭机箱、256³ 示意级资产 |
 | `x1c-sculta.glb` | X1 / X1C / X1E | 深色封闭机箱、256³ 示意级资产 |
-| `ams-lite-sculta.glb` | AMS Lite | A1 / A1 mini 优先挂载；缺失或加载失败回退参数化 AMS |
+| `ams-lite-sculta.glb` | AMS Lite | T7-11 原创高精度 Sculta 资产（397×208×342 mm、~1.7 MB / 59,572 tris）；A1 / A1 mini 优先挂载，缺失或加载失败回退 1:1 参数化 AMS |
 
 ## 模型契约（source of truth）
 
@@ -34,6 +34,12 @@ frontend/components/printer/twin/model-manifest.js
 该文件缺失或加载失败时回退 `ams-lite-model.js` 参数化几何；P1 / X1 保持
 标准 AMS 参数化外观 `ams-unit-model.js`。
 
+`ams-lite-sculta.glb` 由仓库原创 `tools/sculta/scripts/ams-lite-sculta.pipe`
+按官方公开规格 397×208×342 mm 建模：左右两列 × 前后两排四槽（轴线沿 Z），
+包含双法兰料卷、轴套/端盖、A 字支架、2×2 送料塔、观察窗/橙色齿轮/黄色释放钮
+与 PTFE 导丝管。未导入 MakerWorld/GrabCAD 等外部受限 CAD；几何细节以官方公开
+外观结构为依据，不等同原厂 CAD。
+
 `a1.glb` 的 CAD 占位节点名（`NAUO1..NAUO8`）已用
 `backend/scripts/normalize_twin_glb.py` 按同文件 `meshes[].name` 规范化为
 `Bambulab_A1_*`，使 toolhead / gantry / bed / screen 锚点可被识别；脚本只改写
@@ -57,6 +63,7 @@ python3 backend/scripts/normalize_twin_glb.py frontend/public/models/a1.glb
 | GrabCAD A1 Combo + AMS Module | 26 个文件，含 AMS | 需 GrabCAD 账号 |
 
 > Meshy / Tripo 等 AI 生成的模型**不要用**：结构会错乱，且无法拆件驱动。
+> T7-11 未下载或导入以上外部 AMS Lite CAD；当前内置资产为仓库原创高精度 Sculta 模型。
 
 ## 锚点契约（决定能否联动）
 
@@ -76,10 +83,11 @@ python3 backend/scripts/normalize_twin_glb.py frontend/public/models/a1.glb
 其余部件视为机身，保持不动。
 
 AMS Lite Sculta GLB 额外使用精确节点名 `coil_0..coil_3` 映射四个槽位；
-余量通过料卷绕包围盒中心的径向缩放表示（100%→1，0%→0.5），不依赖通用正则。
-该 GLB 以米导出（如整机高约 0.317），Three.js 场景以毫米计：A1 挂载缩放
-`glbScale=1000`，A1 mini 为 `1000 × (0.7 / 0.82)`；几何本身已含 0.82 基准，
-无需重复乘 0.82。
+余量通过料卷绕包围盒中心的 X/Y 径向缩放表示（100%→1，0%→0.5），保持 Z 轴
+盘宽 42 mm 不变，不依赖通用正则。该 GLB 以米导出（整体尺寸
+0.397×0.342×0.208 m，Y-up），Three.js 场景以毫米计：A1 / A1 mini 均使用
+`glbScale=1000`，不再叠加 0.82 或打印机比例缩放；A1 位置 `[420, 0, -70]`、
+A1 mini 位置 `[378, 0, -58]`，避免与机身重叠。
 
 **即使完全不命名也能用**：模型会整体静态显示，只是不联动。所以先放进去看效果，再决定要不要在 Blender 里改名。
 

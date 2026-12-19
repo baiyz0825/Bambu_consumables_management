@@ -209,9 +209,10 @@ const A1_ENTRY = {
   ams: {
     kind: "lite",
     position: [420, 0, -70],
-    scale: 0.82,
+    // 参数化回退同样按官方 1:1 尺寸建模，直接使用场景毫米单位。
+    scale: 1,
     glbPath: "/models/ams-lite-sculta.glb",
-    // Sculta GLB 以米导出，场景以毫米计；其几何已含 A1 的 0.82 基准，故只做 m→mm。
+    // T7-11 GLB 按官方 397×208×342mm 1:1 建模、以米导出；场景以毫米计。
     glbScale: 1000
   }
 };
@@ -225,11 +226,12 @@ const A1_MINI_ENTRY = {
   layout: "cantilever",
   ams: {
     kind: "lite",
-    position: [318, 0, -58],
-    scale: 0.7,
+    // A1 mini 宽 335mm，AMS Lite 实宽 397mm；右侧留 ~12mm 间隙。
+    position: [378, 0, -58],
+    scale: 1,
     glbPath: "/models/ams-lite-sculta.glb",
-    // m→mm 后再从 A1 的 0.82 基准换算到 A1 mini 的 0.70 比例。
-    glbScale: 1000 * (0.7 / 0.82)
+    // 同一份官方尺寸 GLB，A1 mini 也只做 m→mm，不再按打印机比例缩放。
+    glbScale: 1000
   }
 };
 

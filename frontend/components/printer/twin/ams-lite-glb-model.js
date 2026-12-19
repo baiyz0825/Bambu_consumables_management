@@ -19,7 +19,7 @@ import { prefersReducedMotion } from "./motion";
 import { coilStates, selectionColor } from "./state-mapping";
 import { useTwinState } from "./use-twin-state";
 
-const DEFAULT_PLACEMENT = { position: [420, 0, -70], glbScale: 1 };
+const DEFAULT_PLACEMENT = { position: [420, 0, -70], glbScale: 1000 };
 
 function materialList(material) {
   if (!material) return [];

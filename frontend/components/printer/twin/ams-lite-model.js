@@ -1,19 +1,17 @@
 "use client";
 
 /**
- * AMS Lite 参数化组件（配合真实 GLB 模型使用）。
+ * AMS Lite 参数化回退组件（GLB 缺失或加载失败时使用）。
  *
- * 背景：A1 的官方 CAD（GLB）只有打印本体，不含 AMS Lite；
- * 社区也没找到比例正确的整机模型（现有 STL 是内部送料组件，
- * 归一化后 400×745×663，与真实约 400×285×400 相差太远）。
- *
- * 方案：用 three.js 参数化几何画一个示意级的 AMS Lite，叠加在 GLB 旁边。
- * 几何与联动逻辑提取自 a1-model.js（参数化兜底模型），保证两种模式下观感一致。
- * 数据联动（料卷颜色 / 换料目标槽高亮 / HMS 模块 07 故障脉冲）
- * 走公共映射（`state-mapping.js` + `use-twin-state.js`），本组件只是薄层。
+ * T7-11 起与 ams-lite-sculta.glb 保持同一套官方 1:1 尺寸和布局：
+ * - 机身 397×208×342 mm，竖直胶囊主体；
+ * - 4 组料盘位 = 左右两列（X ±98.5）× 前后两排（Z ±68.75），轴线沿 Z；
+ * - 顶部 2×2 送料塔、深色观察窗、橙色齿轮、黄色释放钮；
+ * - 料卷颜色 / 余量径向缩放 / 换料脉冲 / HMS 07 故障 / 选中高亮与 GLB 共用
+ *   `coilStates` + `selectionColor`。
  */
 
-import { useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -21,131 +19,212 @@ import { coilStates, selectionColor } from "./state-mapping";
 import { prefersReducedMotion } from "./motion";
 import { useTwinState } from "./use-twin-state";
 
-/** 料盘尺寸：外径 90 / 线材外沿 72 / 盘厚 44（与参数化模型一致） */
-const COIL = { outer: 90, wire: 72, thickness: 44 };
+const BODY_COLOR = "#cfd2d6";
+const PANEL_COLOR = "#b2b7be";
+const FLANGE_COLOR = "#b8bdc4";
+const DARK_COLOR = "#34383e";
+const FEEDER_COLOR = "#30343a";
+const WINDOW_COLOR = "#20242a";
+const SPINE_COLOR = "#d6d9dd";
+const RELEASE_COLOR = "#eab21f";
+const GEAR_COLOR = "#ef7d1a";
+const PTFE_COLOR = "#eceeed";
 
-const AMS_FRAME = "#c3c8d0";
-const COIL_SIDE = "#4b5058";
-const TOOL_DARK = "#3c4149";
-
-/**
- * 4 个料盘位置 [y, z]：2 行 × 2 列，纵向拉开到盘径的 1.3 倍，
- * 避免视角上叠成一团（与参数化模型相同的取舍）。
- */
+/** 与 Sculta 脚本/GLB 一致的四槽中心（Three 坐标：X 宽、Y 高、Z 前后）。 */
 const COIL_POSITIONS = [
-  [258, -118],
-  [258, 118],
-  [100, -118],
-  [100, 118]
+  [-98.5, 169, 68.75],
+  [-98.5, 169, -68.75],
+  [98.5, 169, 68.75],
+  [98.5, 169, -68.75]
+];
+
+const COIL = {
+  inner: 32.8,
+  outer: 90.5,
+  thickness: 42,
+  hubOuter: 42,
+  flangeOuter: 97.8
+};
+
+const FEEDER_POSITIONS = [
+  [-34, 29],
+  [-34, -29],
+  [34, 29],
+  [34, -29]
 ];
 
 export function AmsLiteModel({ state, selectedAnchor = null, modelEntry = null }) {
-  const coilRefs = useRef([]);
-  // 上一帧被选中高亮涂过的材质（T3-6a）：取消选中后由下一帧 coilStates 复位
-  const selPaintedRef = useRef(new Set());
+  const coilMaterialRefs = useRef([]);
+  const coilGroupRefs = useRef([]);
   const tw = useTwinState(state);
-  const placement = modelEntry?.ams ?? { position: [420, 0, -70], scale: 0.82 };
+  const placement = modelEntry?.ams ?? { position: [420, 0, -70], scale: 1 };
 
-  useFrame((_, delta) => {
-    // 减少动效（T3-5）：t 恒为 0 → 换料 / 故障脉冲冻结在静态相位
+  const coilGeometry = useMemo(() => {
+    const shape = new THREE.Shape();
+    shape.absarc(0, 0, COIL.outer, 0, Math.PI * 2, false);
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, COIL.inner, 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: COIL.thickness,
+      bevelEnabled: false,
+      curveSegments: 48
+    });
+    geometry.translate(0, 0, -COIL.thickness / 2);
+    return geometry;
+  }, []);
+
+  useEffect(() => () => coilGeometry.dispose(), [coilGeometry]);
+
+  useFrame(() => {
     const reduced = prefersReducedMotion();
     const t = reduced ? 0 : performance.now() / 1000;
+    const selected = selectedAnchor === "ams";
+    const selection = selected ? selectionColor(t, reduced) : null;
 
-    // 料卷状态：颜色 / 换料目标槽脉冲 / AMS 故障（公共映射）
     coilStates(tw, t).forEach((coil, index) => {
-      const mat = coilRefs.current[index];
-      if (!mat) return;
-      mat.emissive.copy(coil.emissive);
-      mat.emissiveIntensity = coil.intensity;
+      const material = coilMaterialRefs.current[index];
+      const group = coilGroupRefs.current[index];
+      if (group) group.scale.set(coil.scale, coil.scale, 1);
+      if (!material) return;
+      material.emissive.copy(selection ?? coil.emissive);
+      material.emissiveIntensity = selection ? 1 : coil.intensity;
     });
-
-    // —— 拾取选中高亮（T3-6a）：AMS 锚点选中时四个料盘叠一层蓝色
-    // （写在 coilStates 每帧写入之后）；reduced-motion 时为静态高亮 ——
-    const nextSel = new Set();
-    if (selectedAnchor === "ams") {
-      const sel = selectionColor(t, reduced);
-      coilRefs.current.forEach((mat) => {
-        if (!mat) return;
-        mat.emissive.copy(sel);
-        mat.emissiveIntensity = 1;
-        nextSel.add(mat);
-      });
-    }
-    selPaintedRef.current.forEach((mat) => {
-      if (!nextSel.has(mat)) mat.emissive.setRGB(0, 0, 0);
-    });
-    selPaintedRef.current = nextSel;
   });
 
   return (
     <group position={placement.position} scale={placement.scale} userData={{ anchor: "ams" }}>
-      {/* 支架立柱：放在料盘靠机器一侧，避免遮挡盘面 */}
-      {[-1, 1].map((side) => (
-        <mesh key={`ams-post-${side}`} position={[-70, 172, side * 166]} castShadow>
-          <boxGeometry args={[22, 344, 22]} />
-          <meshStandardMaterial color={AMS_FRAME} metalness={0.3} roughness={0.5} />
-        </mesh>
-      ))}
-      {/* 立柱与料盘轴之间的横撑 */}
-      {[-1, 1].map((side) => (
-        <mesh key={`ams-arm-${side}`} position={[-36, 286, side * 166]}>
-          <boxGeometry args={[74, 14, 14]} />
-          <meshStandardMaterial color={AMS_FRAME} metalness={0.3} roughness={0.5} />
-        </mesh>
-      ))}
-      {/* 底座 */}
-      <mesh position={[-22, 6, 0]} castShadow receiveShadow>
-        <boxGeometry args={[138, 14, 450]} />
-        <meshStandardMaterial color={AMS_FRAME} metalness={0.25} roughness={0.55} />
+      {/* 竖直胶囊机身：397×208×56mm，中心高度 169 */}
+      <mesh position={[0, 169, 0]} rotation={[0, 0, Math.PI / 2]} scale={[1, 1, 56 / 208]} castShadow receiveShadow>
+        <capsuleGeometry args={[104, 189, 8, 24]} />
+        <meshStandardMaterial color={BODY_COLOR} metalness={0.12} roughness={0.48} />
       </mesh>
 
-      {COIL_POSITIONS.map(([y, z], i) => (
-        <group key={i} position={[0, y, z]} userData={{ anchor: "ams", coilIndex: i }}>
-          {/* 料盘轴心（沿 x 方向） */}
-          <group rotation={[0, 0, Math.PI / 2]}>
-            {/* 线材 */}
-            <mesh castShadow>
-              <cylinderGeometry args={[COIL.wire, COIL.wire, COIL.thickness, 32]} />
-              <meshStandardMaterial
-                ref={(el) => {
-                  coilRefs.current[i] = el;
-                }}
-                color={tw.trayColors[i]}
-                emissive={tw.trayColors[i]}
-                emissiveIntensity={0.12}
-                roughness={0.68}
-                metalness={0.05}
-              />
+      {/* 前后下部装饰盖板 */}
+      {[-30, 30].map((side) => (
+        <mesh key={`panel-${side}`} position={[0, 102, side]} castShadow>
+          <boxGeometry args={[74, 34, 2.4]} />
+          <meshStandardMaterial color={PANEL_COLOR} metalness={0.12} roughness={0.5} />
+        </mesh>
+      ))}
+
+      {/* A 字支架：中央立板 + 低矮底脚，与 GLB 的 1:1 布局一致 */}
+      <mesh position={[0, 108, 33.5]} castShadow receiveShadow>
+        <boxGeometry args={[76, 208, 12]} />
+        <meshStandardMaterial color={DARK_COLOR} metalness={0.18} roughness={0.55} />
+      </mesh>
+      <mesh position={[0, 8, 33.5]} castShadow receiveShadow>
+        <boxGeometry args={[324, 16, 12]} />
+        <meshStandardMaterial color={DARK_COLOR} metalness={0.18} roughness={0.55} />
+      </mesh>
+      {[-54, 54].map((x) => (
+        <mesh key={`foot-${x}`} position={[x, 7, 2]} castShadow receiveShadow>
+          <boxGeometry args={[44, 14, 180]} />
+          <meshStandardMaterial color={DARK_COLOR} metalness={0.18} roughness={0.55} />
+        </mesh>
+      ))}
+
+      {/* 顶部送料底座 + 2×2 送料塔 + 中央白色立脊 */}
+      <mesh position={[0, 278, 0]} castShadow>
+        <boxGeometry args={[142, 30, 116]} />
+        <meshStandardMaterial color={FEEDER_COLOR} metalness={0.16} roughness={0.48} />
+      </mesh>
+      <mesh position={[0, 303, 0]} castShadow>
+        <boxGeometry args={[16, 66, 118]} />
+        <meshStandardMaterial color={SPINE_COLOR} metalness={0.1} roughness={0.4} />
+      </mesh>
+      <mesh position={[0, 337.5, 0]} castShadow>
+        <cylinderGeometry args={[9.5, 9.5, 8, 24]} />
+        <meshStandardMaterial color={SPINE_COLOR} metalness={0.1} roughness={0.4} />
+      </mesh>
+
+      {FEEDER_POSITIONS.map(([x, z], index) => {
+        const side = Math.sign(z);
+        return (
+          <group key={`feeder-${index}`} position={[x, 0, z]}>
+            <mesh position={[0, 314, 0]} castShadow>
+              <boxGeometry args={[54, 50, 50]} />
+              <meshStandardMaterial color={FEEDER_COLOR} metalness={0.16} roughness={0.48} />
             </mesh>
-            {/* 两侧盘片：带孔环片，正面能露出线材，避免实心圆的"8 字形"观感 */}
-            {[-1, 1].map((side) => (
-              <mesh key={side} position={[0, side * (COIL.thickness / 2 + 3), 0]}>
-                <ringGeometry args={[COIL.wire + 1, COIL.outer, 44]} />
+            <mesh position={[0, 339.1, 0]} castShadow>
+              <cylinderGeometry args={[18.5, 18.5, 5, 24]} />
+              <meshStandardMaterial color="#3b4047" metalness={0.16} roughness={0.45} />
+            </mesh>
+            <mesh position={[0, 311, side * 25.3]}>
+              <boxGeometry args={[34, 28, 2.6]} />
+              <meshStandardMaterial color={WINDOW_COLOR} metalness={0.22} roughness={0.25} />
+            </mesh>
+            <mesh position={[0, 311, side * 27.1]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[8, 8, 2.4, 12]} />
+              <meshStandardMaterial color={GEAR_COLOR} metalness={0.42} roughness={0.34} />
+            </mesh>
+            <mesh position={[0, 293.5, side * 26.8]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[6.2, 6.2, 4.2, 20]} />
+              <meshStandardMaterial color={RELEASE_COLOR} metalness={0.15} roughness={0.35} />
+            </mesh>
+            <mesh position={[0, 339.8, side * 14]} rotation={[Math.PI / 3.2, 0, 0]}>
+              <cylinderGeometry args={[2, 2, 28, 10]} />
+              <meshStandardMaterial color={PTFE_COLOR} metalness={0} roughness={0.35} />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* 四个可着色线材卷：法兰/轴套固定，只有线材卷随剩余量径向缩放 */}
+      {COIL_POSITIONS.map(([x, y, z], index) => (
+        <group
+          key={`coil-${index}`}
+          position={[x, y, z]}
+          userData={{ anchor: "ams", coilIndex: index }}
+        >
+          {[-23.5, 23.5].map((dz, side) => (
+            <group key={`flange-${side}`} position={[0, 0, dz]}>
+              <mesh>
+                <ringGeometry args={[COIL.hubOuter, COIL.flangeOuter, 56]} />
                 <meshStandardMaterial
-                  color={COIL_SIDE}
+                  color={FLANGE_COLOR}
                   metalness={0.15}
-                  roughness={0.65}
+                  roughness={0.52}
                   side={THREE.DoubleSide}
                 />
               </mesh>
-            ))}
-            {/* 中心孔 */}
-            <mesh>
-              <cylinderGeometry args={[20, 20, COIL.thickness + 16, 20]} />
-              <meshStandardMaterial color="#2b2f36" metalness={0.4} roughness={0.6} />
+              <mesh>
+                <ringGeometry args={[29.5, COIL.hubOuter, 40]} />
+                <meshStandardMaterial
+                  color={FLANGE_COLOR}
+                  metalness={0.15}
+                  roughness={0.45}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            </group>
+          ))}
+
+          {/* 固定中心轴套（r=26.8..31.8） */}
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[31.8, 31.8, 51.5, 32]} />
+            <meshStandardMaterial color={FLANGE_COLOR} metalness={0.12} roughness={0.48} />
+          </mesh>
+
+          {/* 仅线材卷：X/Y 径向缩放，Z 盘宽保持 42mm */}
+          <group
+            ref={(element) => {
+              coilGroupRefs.current[index] = element;
+            }}
+          >
+            <mesh geometry={coilGeometry} castShadow receiveShadow>
+              <meshStandardMaterial
+                ref={(material) => {
+                  coilMaterialRefs.current[index] = material;
+                }}
+                color={tw.trayColors[index] ?? "#8e8e93"}
+                emissive={tw.trayColors[index] ?? "#8e8e93"}
+                emissiveIntensity={0.12}
+                roughness={0.65}
+                metalness={0.05}
+              />
             </mesh>
           </group>
-
-          {/* 进料器（料盘上方） */}
-          <mesh position={[0, COIL.outer - 8, 0]} castShadow>
-            <boxGeometry args={[62, 46, 52]} />
-            <meshStandardMaterial color={TOOL_DARK} metalness={0.3} roughness={0.6} />
-          </mesh>
-          {/* 进料齿轮（黄色） */}
-          <mesh position={[0, COIL.outer - 34, 28]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[9, 9, 8, 14]} />
-            <meshStandardMaterial color="#f2c200" metalness={0.5} roughness={0.4} />
-          </mesh>
         </group>
       ))}
     </group>

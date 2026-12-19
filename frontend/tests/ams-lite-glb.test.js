@@ -65,24 +65,25 @@ describe("T7-6 AMS Lite Sculta GLB 模型契约", () => {
     expect(AMS_LITE_COIL_COUNT).toBe(4);
   });
 
-  it("四个 coil 节点大小与槽位顺序一致（两上两下、左右成对）", () => {
+  it("四个 coil 节点为 2×2 布局（左右两列 × 前后两排），径向 XY、轴线 Z", () => {
     const json = parseGlb(AMS_GLB);
     const centers = [];
     for (let i = 0; i < AMS_LITE_COIL_COUNT; i += 1) {
       const box = coilBounds(json, i);
-      // 料卷沿 X 轴：盘厚 ~36mm，径向直径 ~148mm（Sculta 导出按米）。
-      expect(box.size[0]).toBeCloseTo(0.036, 2);
-      expect(box.size[1]).toBeCloseTo(0.148, 2);
-      expect(box.size[2]).toBeCloseTo(0.148, 2);
+      // 料卷沿 Z 轴：盘宽 42mm，径向直径 181mm（Sculta 导出按米、Y-up）。
+      expect(box.size[0]).toBeCloseTo(0.181, 2);
+      expect(box.size[1]).toBeCloseTo(0.181, 2);
+      expect(box.size[2]).toBeCloseTo(0.042, 2);
       centers.push(box.min.map((v, axis) => (v + box.max[axis]) / 2));
     }
-    // coil_0/1 为上排，coil_2/3 为下排；偶数为 +Z，奇数为 -Z。
-    expect(centers[0][1]).toBeGreaterThan(centers[2][1]);
-    expect(centers[1][1]).toBeGreaterThan(centers[3][1]);
-    expect(centers[0][2]).toBeGreaterThan(0);
-    expect(centers[1][2]).toBeLessThan(0);
-    expect(centers[2][2]).toBeGreaterThan(0);
-    expect(centers[3][2]).toBeLessThan(0);
+    // 左列（coil_0/1）X=-98.5，右列（coil_2/3）X=+98.5；前排 Z=+68.75，后排 Z=-68.75。
+    for (const index of [0, 1]) expect(centers[index][0]).toBeCloseTo(-0.0985, 3);
+    for (const index of [2, 3]) expect(centers[index][0]).toBeCloseTo(0.0985, 3);
+    for (const index of [0, 2]) expect(centers[index][2]).toBeCloseTo(0.06875, 3);
+    for (const index of [1, 3]) expect(centers[index][2]).toBeCloseTo(-0.06875, 3);
+    for (const center of centers) expect(center[1]).toBeCloseTo(0.169, 3);
+    expect(new Set(centers.map((center) => center[0].toFixed(3))).size).toBe(2);
+    expect(new Set(centers.map((center) => center[2].toFixed(3))).size).toBe(2);
   });
 
   it("精确解析 coil_0..3，并优先收集外层分组而不是子网格", () => {
@@ -126,9 +127,13 @@ describe("T7-6 AMS Lite Sculta GLB 模型契约", () => {
       });
     }
 
-    // Sculta GLB 以米导出、几何已含 A1 的 0.82 基准；挂载只做 m→mm，不重复叠加 0.82。
+    // T7-11 GLB 按官方 397×208×342mm 1:1 建模、以米导出；挂载只做 m→mm。
     expect(MODEL_REGISTRY.a1.ams.glbScale).toBe(1000);
-    expect(MODEL_REGISTRY.a1mini.ams.glbScale).toBeCloseTo(1000 * (0.7 / 0.82), 6);
+    expect(MODEL_REGISTRY.a1mini.ams.glbScale).toBe(1000);
+    expect(MODEL_REGISTRY.a1.ams.scale).toBe(1);
+    expect(MODEL_REGISTRY.a1mini.ams.scale).toBe(1);
+    expect(MODEL_REGISTRY.a1.ams.position).toEqual([420, 0, -70]);
+    expect(MODEL_REGISTRY.a1mini.ams.position).toEqual([378, 0, -58]);
 
     for (const id of ["p1", "x1"]) {
       expect(resolveAccessoryPlan(MODEL_REGISTRY[id], { glbAvailable: true })).toEqual({
@@ -262,10 +267,10 @@ describe("T7-6 AMS 余量 / 换料 / 故障映射", () => {
     expect(unknown[0].emissive.g).toBe(0);
   });
 
-  it("余量缩放围绕料卷包围盒中心进行，不改变 X 轴厚度", () => {
+  it("余量缩放围绕料卷包围盒中心按 X/Y 径向缩放，不改变 Z 轴厚度", () => {
     const basePosition = { x: 0, y: 0, z: 0 };
     const baseScale = { x: 1, y: 1, z: 1 };
-    const center = { x: 0, y: 0.25, z: 0.097 };
+    const center = { x: 0.08, y: 0.25, z: 0.097 };
 
     expect(coilGroupTransform(basePosition, baseScale, center, 1)).toEqual({
       position: basePosition,
@@ -273,12 +278,12 @@ describe("T7-6 AMS 余量 / 换料 / 故障映射", () => {
     });
 
     const half = coilGroupTransform(basePosition, baseScale, center, 0.5);
-    expect(half.scale.x).toBe(1);
+    expect(half.scale.x).toBe(0.5);
     expect(half.scale.y).toBe(0.5);
-    expect(half.scale.z).toBe(0.5);
+    expect(half.scale.z).toBe(1);
     // 新位置 + 新缩放 × 原局部中心 = 原包围盒中心
+    expect(half.position.x + center.x * 0.5).toBeCloseTo(center.x, 6);
     expect(half.position.y + center.y * 0.5).toBeCloseTo(center.y, 6);
-    expect(half.position.z + center.z * 0.5).toBeCloseTo(center.z, 6);
-    expect(half.position.x).toBe(basePosition.x);
+    expect(half.position.z).toBe(basePosition.z);
   });
 });
